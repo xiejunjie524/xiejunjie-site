@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /saved.html
+Disallow: /scripts/
+Disallow: /tests/
+Sitemap: https://xiejunjie.indevs.in/sitemap.xml

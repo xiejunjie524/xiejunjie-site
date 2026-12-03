@@ -1,6 +1,8 @@
-# xiejunjie.indevs.in
+# Frontier Tech Observer
 
-Personal static website served through Cloudflare Tunnel.
+An independent AI news index at `https://xiejunjie.indevs.in/`, deployed through
+the existing Cloudflare Pages Git integration. The established domain and API
+routing are managed separately and are not changed by this project.
 
 ## Local preview
 
@@ -8,17 +10,43 @@ Personal static website served through Cloudflare Tunnel.
 python3 -m http.server 8787 --bind 127.0.0.1
 ```
 
-## Routes
+## Build and preview
 
-- `/` and static pages: local static site on `127.0.0.1:8787`
-- `/health`: Hermes API Server on `127.0.0.1:8642`
-- `/v1/*`: Hermes API Server on `127.0.0.1:8642`
+```bash
+python -m pip install -r requirements.txt
+python scripts/update_news_site.py --no-publish
+python -m http.server 8787 --bind 127.0.0.1
+```
+
+To render without fetching feeds, use `--no-fetch --no-publish`. The optional
+`--migrate-legacy` flag refreshes historical article layouts on first migration.
+Existing article URLs are preserved. Never run a local preview without
+`--no-publish` unless committing and pushing generated content is intended.
+
+## Content and interface
+
+- Twelve configured RSS/Atom sources, including official teams, research
+  institutions, Chinese and international media, and labelled community news.
+- Original titles, short attributed excerpts, explicit publication or collection
+  times, canonical URL deduplication, and a six-item cap per source.
+- Locally cached and resized WebP images; system fonts and a local Lucide sprite.
+- Search, topic/source filters, sorting, pagination, local reading lists, dark
+  mode, share/copy actions, and responsive news and article layouts.
+- Shared templates for news, topics, sources, archives, about, contact, and 404.
+- Stable RSS GUIDs and source dates, canonical/OG metadata, JSON-LD, and sitemap.
+- Source checks are recorded in `data/catalog.json`. A failed source retains
+  existing articles; fewer than two successful feeds abort the build before
+  replacing published files.
+
+Search and saved articles use `data/search.json`. Reading lists stay in the
+reader's browser and do not require an account or send data to a server.
 
 ## Automated news publishing
 
 The `Update tech news` GitHub Actions workflow runs every six hours and can also
 be started manually. It tests the publisher, configures a Git bot identity,
-fetches public news, and commits only the generated HTML and RSS files to `main`.
+fetches public news, and commits only generated pages, feeds, catalog data,
+discovery files, and news images to `main`.
 Git or direct-deployment failures fail the workflow instead of reporting success.
 
 Cloudflare Pages is connected to this repository and publishes production at
@@ -31,3 +59,6 @@ Run the publishing tests with:
 ```bash
 python -m unittest discover -s tests -p 'test_*.py' -v
 ```
+
+`scripts/build_icons.cjs` regenerates the shipped icon sprite when an installed
+`lucide` Node package is available. Runtime builds do not need Node or Lucide.
