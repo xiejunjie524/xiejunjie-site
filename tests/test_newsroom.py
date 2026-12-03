@@ -188,7 +188,7 @@ class RenderingTests(unittest.TestCase):
         self.renderer.build()
         sitemap = ET.parse(self.root / 'sitemap.xml')
         locations = sitemap.findall('.//{http://www.sitemaps.org/schemas/sitemap/0.9}loc')
-        self.assertTrue(any(node.text.endswith(self.item['slug'] + '.html') for node in locations))
+        self.assertTrue(any(node.text.endswith('/articles/' + self.item['slug']) for node in locations))
 
     def test_missing_legacy_source_does_not_link_back_to_itself(self):
         self.item.update(legacy=True, url='https://xiejunjie.indevs.in/articles/' + self.item['slug'] + '.html')

@@ -25,6 +25,7 @@ from scripts.news_sources import (
     safe_url, select_current, utc_now,
 )
 from scripts.site_renderer import BEIJING, Newsroom, SITE_URL
+from scripts.site_assets import public_route
 from scripts.check_generated_site import validate_site
 
 
@@ -42,9 +43,13 @@ class LegacyArticle(HTMLParser):
         self.in_heading = False
         self.paragraph = None
         self.link = None
+        self.structured_text = None
+        self.structured = {}
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == 'script' and attrs.get('type') == 'application/ld+json':
+            self.structured_text = []
         if tag == 'h1':
             self.in_heading = True
         if tag == 'p':
@@ -53,6 +58,8 @@ class LegacyArticle(HTMLParser):
             self.link = [attrs.get('href', ''), []]
 
     def handle_data(self, data):
+        if self.structured_text is not None:
+            self.structured_text.append(data)
         if self.in_heading:
             self.title.append(data)
         if self.paragraph is not None:
@@ -61,6 +68,12 @@ class LegacyArticle(HTMLParser):
             self.link[1].append(data)
 
     def handle_endtag(self, tag):
+        if tag == 'script' and self.structured_text is not None:
+            try:
+                self.structured = json.loads(''.join(self.structured_text))
+            except ValueError:
+                pass
+            self.structured_text = None
         if tag == 'h1':
             self.in_heading = False
         if tag == 'p' and self.paragraph is not None:
@@ -71,9 +84,9 @@ class LegacyArticle(HTMLParser):
             self.link = None
 
 
-def import_legacy_articles(root):
+def import_legacy_articles(root, paths=None):
     imported = []
-    for path in sorted((root / 'articles').glob('*.html')):
+    for path in sorted(paths if paths is not None else (root / 'articles').glob('*.html')):
         parser = LegacyArticle()
         parser.feed(path.read_text(encoding='utf-8'))
         title = ''.join(parser.title).strip()
@@ -84,12 +97,12 @@ def import_legacy_articles(root):
         original = metadata.partition('原文标题：')[2].partition('。热度：')[0].strip('。')
         title = original or re.sub(r'^(科技前沿|开发者工具新趋势|AI 基础设施新动态|智能硬件观察|模型安全警报)：', '', title)
         original_time = metadata.partition('。时间：')[2].partition('。原文标题：')[0]
-        published = parse_date(original_time)
+        published = parse_date(original_time or parser.structured.get('datePublished'))
         try:
             first_seen = datetime.strptime(path.stem[:8], '%Y%m%d').replace(tzinfo=BEIJING).astimezone(timezone.utc)
         except ValueError:
             first_seen = published or utc_now()
-        url = next((safe_url(href) for href, text in parser.links if ('打开来源' in text or '阅读原文' in text) and safe_url(href)), '')
+        url = safe_url(parser.structured.get('isBasedOn')) or next((safe_url(href) for href, text in parser.links if ('打开来源' in text or '阅读原文' in text) and safe_url(href)), '')
         if not url:
             url = next((safe_url(href) for href, _ in reversed(parser.links) if safe_url(href) and not href.startswith(SITE_URL)), '')
         url = url or SITE_URL + '/articles/' + path.name
@@ -167,7 +180,7 @@ def publish_generated_files():
         return False
     names = ['index.html', 'news.html', 'projects.html', 'sources.html', 'about.html', 'contact.html',
              'archive.html', 'saved.html', '404.html', 'api.html', 'rss.xml', 'feed.xml',
-             'sitemap.xml', 'robots.txt', 'data', 'assets/news', 'articles']
+             'sitemap.xml', 'robots.txt', 'data', 'assets/news', 'assets/app', 'articles']
     generated_paths = [name for name in names if (ROOT / name).exists()]
     added = sh(['git', 'add', '--', *generated_paths], cwd=ROOT)
     if added.returncode:
@@ -224,6 +237,14 @@ def build_site(no_fetch=False, migrate=False, no_images=False):
     renderer = Newsroom(ROOT, articles, statuses, built_at)
     if migrate:
         for item in legacy:
+            renderer.render_article(item)
+        slugs = {item['slug'] for item in articles}
+        orphan_paths = [path for path in (ROOT / 'articles').glob('*.html') if path.stem not in slugs]
+        by_url = {item['url']: item for item in articles}
+        for item in import_legacy_articles(ROOT, orphan_paths):
+            preferred = by_url.get(item['url'])
+            if preferred:
+                item = dict(preferred, slug=item['slug'], canonical_slug=preferred['slug'])
             renderer.render_article(item)
     renderer.build(migrate=migrate)
     print(f'built {len(renderer.current)} current stories; {len(articles)} archived records; '

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import base64
+import hashlib
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -17,9 +19,13 @@ class PageLinks(HTMLParser):
         self.redirect = False
         self.canonical = False
         self.description = False
+        self.script_text = None
+        self.inline_hashes = set()
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == 'script' and not attrs.get('src') and attrs.get('type') != 'application/ld+json':
+            self.script_text = []
         if tag == 'h1':
             self.h1 += 1
         if tag == 'meta':
@@ -39,6 +45,16 @@ class PageLinks(HTMLParser):
             if value.startswith('/') and not value.startswith('//'):
                 self.paths.append(urlsplit(value).path)
 
+    def handle_data(self, value):
+        if self.script_text is not None:
+            self.script_text.append(value)
+
+    def handle_endtag(self, tag):
+        if tag == 'script' and self.script_text is not None:
+            digest = hashlib.sha256(''.join(self.script_text).encode()).digest()
+            self.inline_hashes.add('sha256-' + base64.b64encode(digest).decode())
+            self.script_text = None
+
 
 def validate_site(root):
     root = Path(root)
@@ -46,6 +62,7 @@ def validate_site(root):
     files = list(root.glob('*.html')) + list((root / 'articles').glob('*.html'))
     references = set()
     redirects = 0
+    inline_hashes = set()
     for file in files:
         parsed = PageLinks()
         parsed.feed(file.read_text(encoding='utf-8'))
@@ -54,10 +71,17 @@ def validate_site(root):
         elif parsed.h1 != 1 or not parsed.modern or not parsed.canonical or not parsed.description:
             errors.append(f'Invalid heading or metadata: {file.relative_to(root)}')
         references.update(parsed.paths)
+        inline_hashes.update(parsed.inline_hashes)
     for path in sorted(references):
         target = root / (unquote(path).lstrip('/') or 'index.html')
+        if not target.exists() and not target.suffix:
+            target = target.with_suffix('.html')
         if not target.exists():
             errors.append(f'Missing linked file: {path}')
+    headers = (root / '_headers').read_text(encoding='utf-8')
+    for digest in inline_hashes:
+        if "'" + digest + "'" not in headers:
+            errors.append('An inline bootstrap script is missing its CSP hash')
     if (root / 'rss.xml').read_bytes() != (root / 'feed.xml').read_bytes():
         errors.append('RSS aliases contain different content')
     feed = ET.parse(root / 'rss.xml')
@@ -70,7 +94,10 @@ def validate_site(root):
     sitemap = ET.parse(root / 'sitemap.xml')
     for node in sitemap.findall('.//{http://www.sitemaps.org/schemas/sitemap/0.9}loc'):
         path = unquote(urlsplit(node.text).path).lstrip('/') or 'index.html'
-        if not (root / path).exists():
+        target = root / path
+        if not target.exists() and not target.suffix:
+            target = target.with_suffix('.html')
+        if not target.exists():
             errors.append(f'Sitemap points to missing file: {path}')
     catalog = json.loads((root / 'data' / 'catalog.json').read_text(encoding='utf-8'))
     search = json.loads((root / 'data' / 'search.json').read_text(encoding='utf-8'))

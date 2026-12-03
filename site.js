@@ -1,8 +1,8 @@
 (() => {
   'use strict';
-
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const Search = window.FrontierSearch;
   const storageKey = 'frontier-reading-list-v1';
   const safeStorage = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
@@ -76,7 +76,6 @@
     setTheme(theme);
     safeStorage.set('frontier-theme', theme);
   });
-
   const searchToggle = $('#search-toggle');
   const searchPanel = $('#header-search');
   function closeSearch() {
@@ -134,146 +133,268 @@
     } else await copy(url);
   });
 
+  let catalogPromise;
+  let catalog;
+  async function loadCatalog() {
+    if (catalog) return catalog;
+    if (!catalogPromise) {
+      catalogPromise = fetch(document.body.dataset.indexUrl || '/data/search.json').then((response) => {
+        if (!response.ok) throw new Error('catalog unavailable');
+        return response.json();
+      }).then((data) => {
+        if (!Array.isArray(data)) throw new Error('invalid catalog');
+        catalog = data.filter((item) => Search.articlePath(item.slug) && typeof item.title === 'string');
+        return catalog;
+      });
+    }
+    try { return await catalogPromise; } catch (error) { catalogPromise = null; throw error; }
+  }
+  function element(tag, className, text) {
+    const result = document.createElement(tag);
+    if (className) result.className = className;
+    if (text) result.textContent = text;
+    return result;
+  }
+  function svgIcon(name) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'icon');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', `/assets/icons.svg#${name}`);
+    svg.appendChild(use);
+    return svg;
+  }
+  function highlight(target, text, query) {
+    const nodes = Search.highlight(text, query).map((segment) => segment.marked
+      ? element('mark', '', segment.text) : document.createTextNode(segment.text));
+    target.replaceChildren(...nodes);
+  }
+  function createStoryRow(item) {
+    const href = Search.articlePath(item.slug);
+    const row = element('article', 'story-item story-row text-story');
+    row.dataset.slug = item.slug;
+    row.dataset.category = item.category;
+    row.dataset.source = item.source_id;
+    row.dataset.lang = item.lang;
+    row.dataset.date = String(Search.dateOf(item) / 1000);
+    const content = element('div', 'story-content');
+    const meta = element('div', 'story-meta');
+    meta.append(element('span', 'category-label', Search.labels[item.category] || '历史收录'), element('span', '', item.source));
+    if (item.lang === 'en') meta.appendChild(element('span', 'language', 'EN'));
+    const value = item.published_at || item.first_seen;
+    if (Search.dateOf(item)) {
+      const time = element('time', '', (item.published_at ? '' : '收录 ') + new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+      }).format(new Date(value)));
+      time.dateTime = value;
+      meta.appendChild(time);
+    }
+    const heading = element('h3');
+    const link = element('a', '', item.title);
+    link.href = href;
+    if (item.lang === 'en') link.lang = 'en';
+    heading.appendChild(link);
+    const bottom = element('div', 'story-bottom');
+    const read = element('a', 'read-link', item.legacy ? '历史条目' : '查看摘要');
+    read.href = href;
+    const save = element('button', 'icon-button bookmark-button');
+    save.type = 'button';
+    save.dataset.save = item.slug;
+    save.appendChild(svgIcon('bookmark'));
+    bottom.append(read, save);
+    content.append(meta, heading);
+    if (item.summary) content.appendChild(element('p', 'story-summary', item.summary));
+    content.appendChild(bottom);
+    if (/^\/assets\/news\/[a-z0-9-]+\.webp$/i.test(item.image || '')) {
+      const visual = element('a', 'story-visual');
+      visual.href = href;
+      visual.tabIndex = -1;
+      visual.setAttribute('aria-hidden', 'true');
+      const image = element('img', 'story-image');
+      image.src = item.image;
+      image.alt = '';
+      image.width = 960;
+      image.height = 600;
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      visual.appendChild(image);
+      row.appendChild(visual);
+      row.classList.replace('text-story', 'has-image');
+    }
+    row.appendChild(content);
+    return row;
+  }
+
   const list = $('#filterable-stories');
   if (list) {
-    const rows = $$('.story-item', list);
+    const originalRows = $$('.story-item', list);
+    const rows = new Map(originalRows.map((row) => [row.dataset.slug, row]));
+    const recent = originalRows.map((row) => ({
+      slug: row.dataset.slug, title: $('h3 a', row).textContent,
+      summary: $('.story-summary', row)?.textContent || '',
+      source: $$('.story-meta > span', row).find((span) => !span.classList.contains('category-label') && !span.classList.contains('language'))?.textContent || '',
+      source_id: row.dataset.source, category: row.dataset.category, lang: row.dataset.lang,
+      published_at: $('time', row)?.dateTime || new Date(Number(row.dataset.date) * 1000).toISOString(), legacy: false,
+    }));
     const queryInput = $('#news-query');
     const sourceSelect = $('#source-filter');
     const sortSelect = $('#sort-filter');
+    const languageSelect = $('#language-filter');
+    const periodSelect = $('#period-filter');
     const tabs = $$('.filter-tab');
+    const scopeButtons = $$('[data-search-scope]');
     const more = $('#load-more');
     let category = 'all';
+    let scope = 'recent';
     let visible = 12;
+    let generation = 0;
+
+    function validSelect(control, value, fallback) {
+      control.value = Array.from(control.options).some((option) => option.value === value) ? value : fallback;
+    }
     function readLocation() {
       const params = new URLSearchParams(location.search);
       queryInput.value = (params.get('q') || '').slice(0, 120);
       const desiredCategory = params.get('category') || 'all';
       category = tabs.some((tab) => tab.dataset.filter === desiredCategory) ? desiredCategory : 'all';
-      const desiredSource = params.get('source') || 'all';
-      sourceSelect.value = Array.from(sourceSelect.options).some((option) => option.value === desiredSource) ? desiredSource : 'all';
-      sortSelect.value = params.get('sort') === 'oldest' ? 'oldest' : 'newest';
+      validSelect(sourceSelect, params.get('source'), 'all');
+      validSelect(languageSelect, params.get('lang'), 'all');
+      validSelect(periodSelect, params.get('period'), 'all');
+      validSelect(sortSelect, params.get('sort'), queryInput.value ? 'relevance' : 'newest');
+      scope = params.get('scope') === 'recent' ? 'recent' : (params.get('scope') === 'all' || queryInput.value || sourceSelect.value === 'archive' ? 'all' : 'recent');
     }
-    function applyFilters(updateURL = true) {
-      const query = queryInput.value.trim().toLocaleLowerCase();
-      const tokens = query.split(/\s+/u).filter(Boolean);
-      const source = sourceSelect.value;
-      const matching = rows.filter((row) => (category === 'all' || row.dataset.category === category)
-        && (source === 'all' || row.dataset.source === source)
-        && tokens.every((token) => row.dataset.search.includes(token)));
-      matching.sort((a, b) => (Number(b.dataset.date) - Number(a.dataset.date)) * (sortSelect.value === 'oldest' ? -1 : 1));
-      rows.forEach((row) => { row.hidden = true; });
-      matching.forEach((row, index) => {
-        row.hidden = index >= visible;
-        list.appendChild(row);
-      });
+    function updateURL(mode) {
+      const params = new URLSearchParams();
+      const query = queryInput.value.trim();
+      if (query) params.set('q', query);
+      if (category !== 'all') params.set('category', category);
+      if (sourceSelect.value !== 'all') params.set('source', sourceSelect.value);
+      if (languageSelect.value !== 'all') params.set('lang', languageSelect.value);
+      if (periodSelect.value !== 'all') params.set('period', periodSelect.value);
+      if (sortSelect.value !== (query ? 'relevance' : 'newest')) params.set('sort', sortSelect.value);
+      if (scope === 'all' && !query) params.set('scope', 'all');
+      if (scope === 'recent' && query) params.set('scope', 'recent');
+      const url = location.pathname + (params.size ? `?${params}` : '');
+      if (url !== location.pathname + location.search) history[mode === 'push' ? 'pushState' : 'replaceState'](null, '', url);
+    }
+    async function applyFilters(historyMode = 'replace') {
+      const run = ++generation;
+      const query = queryInput.value.trim();
+      if (sourceSelect.value === 'archive') scope = 'all';
+      if (historyMode !== 'none') updateURL(historyMode);
+      let pool = recent;
+      let indexFailed = false;
+      list.setAttribute('aria-busy', 'true');
+      $('#result-count').textContent = scope === 'all' && !catalog ? '正在检索全站收录…' : '正在筛选…';
+      if (scope === 'all') {
+        try { pool = await loadCatalog(); } catch {
+          indexFailed = true;
+          if (run === generation) toast('往期索引暂不可用，当前结果仅含最近资讯');
+        }
+      }
+      if (run !== generation) return;
+      const options = { query, category, source: sourceSelect.value, language: languageSelect.value, period: periodSelect.value, sort: sortSelect.value };
+      const matching = Search.filter(pool, options);
+      const candidates = Search.filter(pool, { ...options, category: 'all' });
+      const fragment = document.createDocumentFragment();
+      for (const item of matching.slice(0, visible)) {
+        let row = rows.get(item.slug);
+        if (!row) { row = createStoryRow(item); rows.set(item.slug, row); }
+        row.hidden = false;
+        highlight($('h3 a', row), item.title, query);
+        const summary = $('.story-summary', row);
+        if (summary) highlight(summary, item.summary, query);
+        fragment.appendChild(row);
+      }
+      list.replaceChildren(fragment);
       tabs.forEach((tab) => {
         const active = tab.dataset.filter === category;
         tab.classList.toggle('active', active);
         if (active) tab.setAttribute('aria-current', 'true');
         else tab.removeAttribute('aria-current');
+        $('span', tab).textContent = String(tab.dataset.filter === 'all' ? candidates.length : candidates.filter((item) => item.category === tab.dataset.filter).length);
       });
-      $('#result-count').textContent = `共 ${matching.length} 条资讯`;
+      scopeButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.searchScope === scope)));
+      $$('#main-nav a').forEach((link) => {
+        const url = new URL(link.href);
+        if (['/news', '/news.html'].includes(url.pathname)) {
+          const active = (url.searchParams.get('category') || 'all') === category;
+          if (active) link.setAttribute('aria-current', 'page');
+          else link.removeAttribute('aria-current');
+        }
+      });
+      const result = `共 ${matching.length} 条资讯`;
+      $('#result-count').textContent = indexFailed ? `${result} · 往期索引暂不可用` : `${result} · ${scope === 'all' ? '全站收录' : '最近资讯'}`;
       $('#news-empty').hidden = matching.length > 0;
+      $('#search-warning').hidden = !indexFailed;
+      $('#clear-active-filters').hidden = !(query || category !== 'all' || scope !== 'recent' || sourceSelect.value !== 'all' || languageSelect.value !== 'all' || periodSelect.value !== 'all' || sortSelect.value !== 'newest');
       more.hidden = matching.length <= visible;
-      if (updateURL) {
-        const params = new URLSearchParams();
-        if (queryInput.value.trim()) params.set('q', queryInput.value.trim());
-        if (category !== 'all') params.set('category', category);
-        if (source !== 'all') params.set('source', source);
-        if (sortSelect.value === 'oldest') params.set('sort', 'oldest');
-        history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : ''));
-      }
+      list.setAttribute('aria-busy', 'false');
+      syncSaved();
     }
-    function resetPage() { visible = 12; applyFilters(); }
+    function resetPage(mode = 'replace') { visible = 12; return applyFilters(mode); }
     tabs.forEach((tab) => tab.addEventListener('click', (event) => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       category = tab.dataset.filter;
-      resetPage();
+      resetPage('push');
     }));
-    $('#news-search').addEventListener('submit', (event) => { event.preventDefault(); resetPage(); });
-    queryInput.addEventListener('input', resetPage);
-    sourceSelect.addEventListener('change', resetPage);
-    sortSelect.addEventListener('change', resetPage);
-    more.addEventListener('click', () => { visible += 12; applyFilters(false); });
-    $('#reset-filters').addEventListener('click', () => {
-      queryInput.value = '';
-      sourceSelect.value = 'all';
-      sortSelect.value = 'newest';
-      category = 'all';
+    $('#news-search').addEventListener('submit', (event) => { event.preventDefault(); if (queryInput.value.trim()) scope = 'all'; resetPage(); });
+    queryInput.addEventListener('input', () => {
+      scope = queryInput.value.trim() ? 'all' : 'recent';
+      if (queryInput.value.trim() && sortSelect.value === 'newest') sortSelect.value = 'relevance';
+      if (!queryInput.value.trim() && sortSelect.value === 'relevance') sortSelect.value = 'newest';
       resetPage();
     });
-    window.addEventListener('popstate', () => { readLocation(); visible = 12; applyFilters(false); });
+    [sourceSelect, sortSelect, languageSelect, periodSelect].forEach((control) => control.addEventListener('change', () => resetPage()));
+    scopeButtons.forEach((button) => button.addEventListener('click', () => { scope = button.dataset.searchScope; resetPage('push'); }));
+    $$('[data-topic-query]').forEach((link) => link.addEventListener('click', (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      queryInput.value = link.dataset.topicQuery;
+      category = 'all'; scope = 'all';
+      [sourceSelect, languageSelect, periodSelect].forEach((control) => { control.value = 'all'; });
+      sortSelect.value = 'relevance';
+      resetPage('push');
+    }));
+    more.addEventListener('click', () => { visible += 12; applyFilters('none'); });
+    $('#retry-search').addEventListener('click', () => resetPage());
+    function clearFilters() {
+      queryInput.value = ''; category = 'all'; scope = 'recent';
+      [sourceSelect, languageSelect, periodSelect].forEach((control) => { control.value = 'all'; });
+      sortSelect.value = 'newest';
+      resetPage();
+    }
+    $('#reset-filters').addEventListener('click', clearFilters);
+    $('#clear-active-filters').addEventListener('click', clearFilters);
+    window.addEventListener('popstate', () => { readLocation(); visible = 12; applyFilters('none'); });
     readLocation();
-    applyFilters(false);
+    applyFilters('none');
   }
 
   const library = $('[data-library]');
   if (library) {
-    let catalog = [];
+    let libraryCatalog = [];
     let visible = 24;
     const mode = library.dataset.library;
-    const container = $('#library-list');
-    const categories = { research: '大模型与研究', products: 'AI 产品', developers: '开发者工具', hardware: '智能硬件', industry: '产业与政策' };
-    function element(tag, className, text) {
-      const result = document.createElement(tag);
-      if (className) result.className = className;
-      if (text) result.textContent = text;
-      return result;
-    }
     function renderLibrary() {
-      const query = $('#library-query').value.trim().toLocaleLowerCase();
-      const items = (mode === 'saved' ? saved.map((slug) => catalog.find((item) => item.slug === slug)).filter(Boolean) : catalog)
-        .filter((item) => [item.title, item.source, item.summary].join(' ').toLocaleLowerCase().includes(query));
+      const candidates = mode === 'saved' ? saved.map((slug) => libraryCatalog.find((item) => item.slug === slug)).filter(Boolean) : libraryCatalog;
+      const query = $('#library-query').value.trim();
+      const items = query ? Search.filter(candidates, { query }) : candidates;
       const fragment = document.createDocumentFragment();
       for (const item of items.slice(0, visible)) {
-        if (!/^[a-zA-Z0-9_-]+$/.test(item.slug)) continue;
-        const row = element('article', 'story-item story-row text-story');
-        const content = element('div', 'story-content');
-        const meta = element('div', 'story-meta');
-        meta.append(element('span', 'category-label', categories[item.category] || '历史收录'), element('span', '', item.source));
-        const value = item.published_at || item.first_seen;
-        if (value && Number.isFinite(Date.parse(value))) {
-          const time = element('time', '', new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value)));
-          time.dateTime = value;
-          meta.appendChild(time);
-        }
-        const heading = element('h3');
-        const link = element('a', '', item.title);
-        link.href = `/articles/${item.slug}.html`;
-        heading.appendChild(link);
-        const bottom = element('div', 'story-bottom');
-        const read = element('a', 'read-link', item.legacy ? '历史条目' : '查看摘要');
-        read.href = link.href;
-        const save = element('button', 'icon-button bookmark-button');
-        save.type = 'button';
-        save.dataset.save = item.slug;
-        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('class', 'icon');
-        svg.setAttribute('aria-hidden', 'true');
-        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-        use.setAttribute('href', '/assets/icons.svg#bookmark');
-        svg.appendChild(use);
-        save.appendChild(svg);
-        bottom.append(read, save);
-        content.append(meta, heading);
-        if (item.summary) content.appendChild(element('p', 'story-summary', item.summary));
-        content.appendChild(bottom);
-        row.appendChild(content);
+        const row = createStoryRow(item);
+        highlight($('h3 a', row), item.title, query);
         fragment.appendChild(row);
       }
-      container.replaceChildren(fragment);
+      $('#library-list').replaceChildren(fragment);
       $('#library-count').textContent = `${items.length} 条${mode === 'saved' ? '收藏' : '收录'}`;
       $('#library-empty').hidden = items.length > 0;
       $('#library-more').hidden = items.length <= visible;
       syncSaved();
     }
-    fetch('/data/search.json', { cache: 'no-cache' }).then((response) => {
-      if (!response.ok) throw new Error('catalog unavailable');
-      return response.json();
-    }).then((data) => {
-      if (!Array.isArray(data)) throw new Error('invalid catalog');
-      catalog = data;
+    loadCatalog().then((data) => {
+      libraryCatalog = data;
       renderLibrary();
       $('#library-query').addEventListener('input', () => { visible = 24; renderLibrary(); });
       $('#library-more').addEventListener('click', () => { visible += 24; renderLibrary(); });

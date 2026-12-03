@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import hashlib
 import json
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -10,11 +11,11 @@ from xml.etree import ElementTree as ET
 from email.utils import format_datetime
 
 from scripts.news_sources import CATEGORIES, SOURCES, SOURCE_MAP, KIND_LABELS, article_time, parse_date, select_current
+from scripts.site_assets import THEME_BOOTSTRAP, bundle_assets, clean_document, public_route
 
 SITE_TITLE = '前沿科技观察'
 SITE_URL = 'https://xiejunjie.indevs.in'
 BEIJING = timezone(timedelta(hours=8))
-VERSION = '20261203-2'
 
 
 def esc(value):
@@ -55,6 +56,9 @@ class Newsroom:
         self.statuses = {row['id']: row for row in statuses}
         self.built_at = built_at
         self.counts = Counter(row['category'] for row in self.current)
+        self.assets = bundle_assets(self.root)
+        search_file = self.root / 'data' / 'search.json'
+        self.index_version = hashlib.sha256(search_file.read_bytes()).hexdigest()[:12] if search_file.exists() else 'preview'
 
     def time(self, item):
         value = item.get('published_at') or item.get('first_seen')
@@ -68,7 +72,7 @@ class Newsroom:
         return f'<div class="story-meta">{category_html}<span>{esc(item["source"])}</span>{language}{self.time(item)}</div>'
 
     def save_button(self, item):
-        return f'<button class="icon-button bookmark-button" type="button" data-save="{esc(item["slug"])}" aria-label="收藏这条资讯" aria-pressed="false" title="稍后读">{icon("bookmark")}</button>'
+        return f'<button class="icon-button bookmark-button" type="button" data-save="{esc(item.get("canonical_slug") or item["slug"])}" aria-label="收藏这条资讯" aria-pressed="false" title="稍后读">{icon("bookmark")}</button>'
 
     def image(self, item, lead=False):
         if not item.get('image'):
@@ -98,6 +102,9 @@ class Newsroom:
         return f'''<footer class="site-footer"><div class="wrap footer-top"><div><a class="footer-brand" href="/">{icon('scan-line')}{SITE_TITLE}</a><p>关注模型、产品和技术走入现实的每一步。</p></div><a class="button button-lime" href="/rss.xml">{icon('rss')}订阅 RSS{icon('arrow-up-right')}</a></div><div class="wrap footer-bottom"><span>© {parse_date(self.built_at).year} {SITE_TITLE}</span><nav aria-label="页脚导航"><a href="/sources.html">资讯来源</a><a href="/archive.html">往期档案</a><a href="/about.html#editorial">内容准则</a><a href="/contact.html">联系与反馈</a></nav><span>独立科技资讯索引</span></div></footer><div class="toast" id="toast" role="status" aria-live="polite" hidden></div><button class="back-top icon-button" id="back-top" type="button" aria-label="返回顶部" title="返回顶部" hidden>{icon('arrow-up')}</button>'''
 
     def document(self, title, content, path='/', active='home', description='', item=None, body_class=''):
+        path = public_route(path)
+        if item and item.get('canonical_slug'):
+            path = '/articles/' + item['canonical_slug']
         description = description or '追踪人工智能、大模型、开发者工具与智能硬件，汇集官方发布、专业媒体与研究机构的最新进展。'
         image = (item or {}).get('image') or next((row['image'] for row in self.current if row.get('image')), '')
         metadata = dict(type='WebSite', name=SITE_TITLE, url=SITE_URL)
@@ -111,15 +118,18 @@ class Newsroom:
                 metadata['datePublished'] = item['published_at']
             if image:
                 metadata['image'] = SITE_URL + image
-            if item['url'].rstrip('/') == (SITE_URL + path).rstrip('/'):
+            if public_route(item['url']).rstrip('/') == (SITE_URL + path).rstrip('/'):
                 metadata.pop('isBasedOn', None)
         else:
             metadata['@type'] = metadata.pop('type')
         metadata['@context'] = 'https://schema.org'
         json_ld = json.dumps(metadata, ensure_ascii=False).replace('<', '\\u003c')
         og_image = f'<meta property="og:image" content="{SITE_URL}{esc(image)}"><meta name="twitter:card" content="summary_large_image">' if image else ''
-        return f'''<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="site-version" content="2"><title>{esc(title)} · {SITE_TITLE}</title><meta name="description" content="{esc(description)}"><link rel="canonical" href="{SITE_URL}{esc(path)}"><meta property="og:site_name" content="{SITE_TITLE}"><meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(description)}"><meta property="og:type" content="{'article' if item else 'website'}"><meta property="og:url" content="{SITE_URL}{esc(path)}">{og_image}<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css?v={VERSION}"><script src="/site.js?v={VERSION}" defer></script><link rel="alternate" type="application/rss+xml" title="{SITE_TITLE} RSS" href="/rss.xml"><script type="application/ld+json">{json_ld}</script></head><body class="{esc(body_class)}">{self.header(active)}{content}{self.footer()}</body></html>'''
+        if path == '/saved':
+            og_image += '<meta name="robots" content="noindex,follow">'
+        document = f'''<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="site-version" content="2"><script>{THEME_BOOTSTRAP}</script><title>{esc(title)} · {SITE_TITLE}</title><meta name="description" content="{esc(description)}"><link rel="canonical" href="{SITE_URL}{esc(path)}"><meta property="og:site_name" content="{SITE_TITLE}"><meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(description)}"><meta property="og:type" content="{'article' if item else 'website'}"><meta property="og:url" content="{SITE_URL}{esc(path)}">{og_image}<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="{self.assets['css']}"><script src="{self.assets['js']}" defer></script><link rel="alternate" type="application/rss+xml" title="{SITE_TITLE} RSS" href="/rss.xml"><script type="application/ld+json">{json_ld}</script></head><body class="{esc(body_class)}" data-index-url="/data/search.json?v={self.index_version}">{self.header(active)}{content}{self.footer()}</body></html>'''
+        return clean_document(document)
 
     def write(self, name, title, content, **kwargs):
         target = self.root / name
@@ -136,7 +146,7 @@ class Newsroom:
         image = self.image(item)
         figure = f'<a class="story-visual" href="{href}" tabindex="-1" aria-hidden="true">{image}</a>' if image else ''
         search = ' '.join([item['title'], summary, item['source'], CATEGORIES.get(item['category'], ('',))[0]]).casefold()
-        return f'''<article class="story-item story-{variant} {'has-image' if image else 'text-story'}" data-category="{esc(item['category'])}" data-source="{esc(item['source_id'])}" data-search="{esc(search)}" data-date="{article_time(item).timestamp():.0f}">{figure}<div class="story-content">{self.source_meta(item)}<h3><a href="{href}" {'lang=en' if item.get('lang') == 'en' else ''}>{esc(item['title'])}</a></h3>{f'<p class="story-summary">{esc(summary)}</p>' if summary else ''}<div class="story-bottom"><a class="read-link" href="{href}">查看摘要{icon('arrow-up-right')}</a>{self.save_button(item)}</div></div></article>'''
+        return f'''<article class="story-item story-{variant} {'has-image' if image else 'text-story'}" data-slug="{esc(item['slug'])}" data-lang="{esc(item.get('lang', 'en'))}" data-category="{esc(item['category'])}" data-source="{esc(item['source_id'])}" data-search="{esc(search)}" data-date="{article_time(item).timestamp():.0f}">{figure}<div class="story-content">{self.source_meta(item)}<h3><a href="{href}" {'lang=en' if item.get('lang') == 'en' else ''}>{esc(item['title'])}</a></h3>{f'<p class="story-summary">{esc(summary)}</p>' if summary else ''}<div class="story-bottom"><a class="read-link" href="{href}">查看摘要{icon('arrow-up-right')}</a>{self.save_button(item)}</div></div></article>'''
 
     def briefs(self, items, title='快讯速览'):
         rows = ''.join(f'<li><span class="brief-number">{index:02d}</span><div><a href="{article_link(item)}">{esc(item["title"])}</a><div class="brief-meta"><span>{esc(item["source"])}</span>{self.time(item)}</div></div></li>' for index, item in enumerate(items, 1))
@@ -169,8 +179,18 @@ class Newsroom:
         categories = '<a class="filter-tab active" href="/news.html" data-filter="all" aria-current="true">全部<span>' + str(len(self.current)) + '</span></a>'
         categories += ''.join(f'<a class="filter-tab" href="/news.html?category={key}" data-filter="{key}">{value[0]}<span>{self.counts[key]}</span></a>' for key, value in CATEGORIES.items())
         options = ''.join(f'<option value="{source["id"]}">{source["name"]}</option>' for source in SOURCES)
+        options += '<option value="archive">历史收录</option>'
+        topic_links = ''.join(f'<a href="/news?q={esc(topic)}" data-topic-query="{esc(topic)}"><span aria-hidden="true">#</span>{esc(topic)}</a>' for topic in ['OpenAI', 'Claude', 'Gemini', 'DeepSeek', 'AI Agent', '机器人'])
         content = f'''<main id="main" class="wrap page-main"><header class="page-heading"><span class="eyebrow">THE NEWSROOM</span><h1>最新资讯<span class="heading-dot">.</span></h1><p>来自全球技术团队、研究机构与科技媒体的最新进展。</p></header><div class="news-workspace"><section class="news-feed" aria-label="资讯列表"><form class="news-search" id="news-search" action="/news.html" role="search">{icon('search')}<label class="sr-only" for="news-query">搜索资讯</label><input type="search" id="news-query" name="q" placeholder="搜索模型、产品、公司或关键词" maxlength="120"><button class="text-button" type="submit">搜索{icon('arrow-right')}</button></form><nav class="filter-tabs" aria-label="按主题筛选">{categories}</nav><div class="filter-toolbar"><p id="result-count" aria-live="polite">共 {len(self.current)} 条资讯</p><div><label class="sr-only" for="source-filter">筛选资讯来源</label><select id="source-filter"><option value="all">全部来源</option>{options}</select><label class="sr-only" for="sort-filter">资讯排序</label><select id="sort-filter"><option value="newest">最新发布</option><option value="oldest">最早发布</option></select></div></div><div class="story-list" id="filterable-stories">{''.join(self.story_card(item) for item in self.current)}</div><div class="empty-state" id="news-empty" hidden>{icon('search')}<h2>没有找到相关资讯</h2><p>当前筛选条件下暂无结果。</p><button class="button button-outline" id="reset-filters" type="button">清除筛选</button></div><div class="load-more-wrap"><button class="button button-outline" id="load-more" type="button" hidden>加载更多{icon('plus')}</button></div><div class="archive-link"><a class="text-link" href="/archive.html">查阅往期档案{icon('arrow-up-right')}</a></div></section>{self.sidebar()}</div></main>'''
-        self.write('news.html', '最新资讯', content, active='news')
+        content = content.replace('<nav class="filter-tabs"', f'<nav class="topic-queries" aria-label="追踪话题"><span>追踪话题</span>{topic_links}</nav><nav class="filter-tabs"', 1)
+        content = content.replace('<select id="sort-filter"><option', '<select id="sort-filter"><option value="relevance">相关度</option><option', 1)
+        filters = '<label class="sr-only" for="language-filter">资讯语言</label><select id="language-filter"><option value="all">全部语言</option><option value="zh">中文</option><option value="en">English</option></select><label class="sr-only" for="period-filter">发布时间范围</label><select id="period-filter"><option value="all">全部时间</option><option value="24h">最近 24 小时</option><option value="7d">最近 7 天</option><option value="30d">最近 30 天</option></select>'
+        content = content.replace('<label class="sr-only" for="source-filter">', filters + '<label class="sr-only" for="source-filter">', 1)
+        scopes = f'<div class="search-scope"><div class="scope-switch" role="group" aria-label="检索范围"><button type="button" data-search-scope="recent" aria-pressed="true">最近 {len(self.current)} 条</button><button type="button" data-search-scope="all" aria-pressed="false">全站 {len(self.articles):,} 条</button></div><button type="button" class="text-button" id="clear-active-filters" hidden>清除筛选{icon("x")}</button></div>'
+        content = content.replace('<div class="filter-toolbar">', scopes + '<div class="filter-toolbar">', 1)
+        warning = '<div class="search-warning" id="search-warning" role="status" hidden><p>往期索引暂不可用，当前结果仅含最近资讯。</p><button class="text-button" id="retry-search" type="button">重试全站搜索</button></div>'
+        content = content.replace('<div class="story-list" id="filterable-stories">', warning + f'<h2 class="sr-only">资讯列表</h2><div class="story-list" id="filterable-stories" data-total="{len(self.current)}">', 1)
+        self.write('news.html', '最新资讯', content, active='news', body_class='news-page')
 
     def render_article(self, item):
         source = SOURCE_MAP.get(item.get('source_id'))
@@ -185,7 +205,7 @@ class Newsroom:
         image = self.image(item, lead=True)
         figure = f'<figure class="article-figure">{image}<figcaption>图片来自 {esc(item["source"])} 的公开发布页面。</figcaption></figure>' if image else ''
         publication = '原始发布时间' if item.get('published_at') else '本站收录时间'
-        has_original = item['url'].rstrip('/') != (SITE_URL + article_link(item)).rstrip('/')
+        has_original = public_route(item['url']).rstrip('/') != public_route(SITE_URL + article_link(item)).rstrip('/')
         content = f'''<div class="reading-progress" id="reading-progress" aria-hidden="true"></div><main id="main" class="wrap article-main"><nav class="breadcrumbs" aria-label="面包屑"><a href="/">首页</a>{icon('chevron-right')}<a href="/news.html?category={esc(item['category'])}">{CATEGORIES.get(item['category'], CATEGORIES['products'])[0]}</a>{icon('chevron-right')}<span>资讯摘要</span></nav><div class="article-layout"><article class="article-body"><header class="article-header">{self.source_meta(item)}<h1 {'lang=en' if item.get('lang') == 'en' else ''}>{esc(item['title'])}</h1><div class="article-byline"><span class="editor-mark">{icon('scan-line')}</span><span>{SITE_TITLE}<small>{kind} · 摘要索引</small></span><div class="article-actions">{self.save_button(item)}<button class="icon-button" type="button" id="share-article" aria-label="分享这条资讯" title="分享资讯">{icon('share-2')}</button><button class="icon-button" type="button" data-copy="{SITE_URL}{article_link(item)}" aria-label="复制资讯链接" title="复制链接">{icon('link')}</button></div></div></header>{legacy_note}{figure}<section class="article-summary-section"><span class="eyebrow">AT A GLANCE</span><h2>来源摘要</h2>{excerpt_block}<a class="button button-dark original-link" href="{esc(item['url'])}" target="_blank" rel="noopener noreferrer">前往 {esc(item['source'])} 阅读原文{icon('arrow-up-right')}</a></section><section class="article-context"><h2>发布信息</h2><dl><div><dt>资讯来源</dt><dd>{esc(item['source'])} · {kind}</dd></div><div><dt>{publication}</dt><dd><time datetime="{esc(item.get('published_at') or item['first_seen'])}">{date_label(item.get('published_at') or item['first_seen'])}（北京时间）</time></dd></div><div><dt>原文语言</dt><dd>{'英语' if item.get('lang') == 'en' else '中文'}</dd></div></dl><p class="editorial-note">本站展示公开订阅源的标题与简短摘要，不替代原始报道。完整内容、图片版权与后续更正归原发布方。</p></section></article><aside class="article-sidebar"><section class="original-source"><span class="eyebrow">THE ORIGINAL SOURCE</span><span class="source-avatar">{esc(item['source'][:2])}</span><h2>{esc(item['source'])}</h2><span class="source-type">{kind}</span><p>{source_description}</p><a class="button button-outline" href="{esc(item['url'])}" target="_blank" rel="noopener noreferrer">阅读原文{icon('arrow-up-right')}</a><a class="text-link" href="/sources.html">查看来源目录{icon('arrow-right')}</a></section><div class="article-sidebar-note">{icon('clock')}<span>时间均为北京时间<br>原文内容以发布方为准</span></div></aside></div><section class="related-section">{self.section_head('继续关注', 'RELATED STORIES', '/news.html')}<div class="feature-grid">{''.join(self.story_card(row, 'feature') for row in related)}</div></section></main>'''
         if not has_original:
             primary_link = f'<a class="button button-dark original-link" href="{esc(item["url"])}" target="_blank" rel="noopener noreferrer">前往 {esc(item["source"])} 阅读原文{icon("arrow-up-right")}</a>'
@@ -243,7 +263,7 @@ class Newsroom:
         ET.SubElement(channel, 'atom:link', {'href': SITE_URL + '/rss.xml', 'rel': 'self', 'type': 'application/rss+xml'})
         for item in self.current:
             entry = ET.SubElement(channel, 'item')
-            for key, value in [('title', item['title']), ('link', SITE_URL + article_link(item)), ('guid', SITE_URL + article_link(item)), ('pubDate', format_datetime(article_time(item))), ('description', item.get('summary') or item['title']), ('category', CATEGORIES[item['category']][0])]:
+            for key, value in [('title', item['title']), ('link', public_route(SITE_URL + article_link(item))), ('guid', SITE_URL + article_link(item)), ('pubDate', format_datetime(article_time(item))), ('description', item.get('summary') or item['title']), ('category', CATEGORIES[item['category']][0])]:
                 ET.SubElement(entry, key).text = value
             ET.SubElement(entry, 'source', {'url': SOURCE_MAP[item['source_id']]['feed']}).text = item['source']
         xml = ET.tostring(rss, encoding='utf-8', xml_declaration=True)
@@ -253,13 +273,13 @@ class Newsroom:
         paths = ['/', '/news.html', '/projects.html', '/sources.html', '/about.html', '/contact.html', '/archive.html']
         for path in paths:
             url = ET.SubElement(sitemap, 'url')
-            ET.SubElement(url, 'loc').text = SITE_URL + path
+            ET.SubElement(url, 'loc').text = public_route(SITE_URL + path)
         for item in self.articles:
             url = ET.SubElement(sitemap, 'url')
-            ET.SubElement(url, 'loc').text = SITE_URL + article_link(item)
+            ET.SubElement(url, 'loc').text = public_route(SITE_URL + article_link(item))
             ET.SubElement(url, 'lastmod').text = article_time(item).date().isoformat()
         (self.root / 'sitemap.xml').write_bytes(ET.tostring(sitemap, encoding='utf-8', xml_declaration=True))
-        (self.root / 'robots.txt').write_text(f'User-agent: *\nAllow: /\nDisallow: /saved.html\nDisallow: /scripts/\nDisallow: /tests/\nSitemap: {SITE_URL}/sitemap.xml\n', encoding='utf-8')
+        (self.root / 'robots.txt').write_text(f'User-agent: *\nAllow: /\nDisallow: /saved\nDisallow: /scripts/\nDisallow: /tests/\nSitemap: {SITE_URL}/sitemap.xml\n', encoding='utf-8')
         not_found = f'<main id="main" class="wrap page-main error-page"><span class="eyebrow">404 / PAGE NOT FOUND</span><h1>这一页暂时不在这里。</h1><p>继续看看正在发生的技术进展。</p><a class="button button-dark" href="/news.html">浏览最新资讯{icon("arrow-right")}</a></main>'
         self.write('404.html', '页面未找到', not_found)
         moved = '<main id="main" class="wrap page-main"><header class="page-heading"><h1>页面已迁移</h1><p>资讯内容已集中在最新资讯页。</p><a class="button button-dark" href="/news.html">前往资讯页</a></header></main>'

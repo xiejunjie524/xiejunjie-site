@@ -4,18 +4,12 @@ An independent AI news index at `https://xiejunjie.indevs.in/`, deployed through
 the existing Cloudflare Pages Git integration. The established domain and API
 routing are managed separately and are not changed by this project.
 
-## Local preview
-
-```bash
-python3 -m http.server 8787 --bind 127.0.0.1
-```
-
 ## Build and preview
 
 ```bash
 python -m pip install -r requirements.txt
 python scripts/update_news_site.py --no-publish
-python -m http.server 8787 --bind 127.0.0.1
+python scripts/serve_preview.py --port 8876
 ```
 
 To render without fetching feeds, use `--no-fetch --no-publish`. The optional
@@ -32,6 +26,10 @@ Existing article URLs are preserved. Never run a local preview without
 - Locally cached and resized WebP images; system fonts and a local Lucide sprite.
 - Search, topic/source filters, sorting, pagination, local reading lists, dark
   mode, share/copy actions, and responsive news and article layouts.
+- On-demand full-archive search, Chinese/English aliases, language/date filters,
+  relevance ranking, topic shortcuts, and safely highlighted results.
+- Clean public URLs with compatible historical `.html` addresses; immutable,
+  content-addressed CSS/JS; CSP-authorized theme restoration before first paint.
 - Shared templates for news, topics, sources, archives, about, contact, and 404.
 - Stable RSS GUIDs and source dates, canonical/OG metadata, JSON-LD, and sitemap.
 - Source checks are recorded in `data/catalog.json`. A failed source retains
@@ -58,6 +56,15 @@ Run the publishing tests with:
 
 ```bash
 python -m unittest discover -s tests -p 'test_*.py' -v
+node --test tests/test-search.cjs
+```
+
+The local preview mirrors clean URL resolution, custom 404 content, and the
+headers in `_headers`. Browser checks can run with an installed Playwright:
+
+```bash
+node tests/browser-smoke.cjs
+node tests/browser-enhancements.cjs
 ```
 
 `scripts/build_icons.cjs` regenerates the shipped icon sprite when an installed
