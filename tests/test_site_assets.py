@@ -1,3 +1,4 @@
+import fnmatch
 import tempfile
 import unittest
 from pathlib import Path
@@ -39,6 +40,26 @@ class PublicRouteTests(unittest.TestCase):
 
 
 class AssetBundleTests(unittest.TestCase):
+    def test_hashed_assets_have_one_unambiguous_immutable_cache_policy(self):
+        headers = (Path(__file__).resolve().parents[1] / '_headers').read_text(encoding='utf-8')
+        for route in (
+            '/assets/app/site.bdca893463eb95a0.css',
+            '/assets/app/site.29eda45dbedcfaf9.js',
+            '/assets/news/ee98f5c7ddd760a40c36.webp',
+        ):
+            directives = []
+            matches = False
+            for line in headers.splitlines():
+                if not line.strip():
+                    continue
+                if not line.startswith(' '):
+                    matches = fnmatch.fnmatch(route, line.strip())
+                elif matches and ':' in line:
+                    key, value = line.strip().split(':', 1)
+                    if key.lower() == 'cache-control':
+                        directives.append(value.strip())
+            self.assertEqual(directives, ['public, max-age=31536000, immutable'], route)
+
     def test_bundles_are_stable_and_change_when_content_changes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
