@@ -108,7 +108,7 @@ const output = path.resolve(__dirname, '..', '.verification');
     assert(await page.locator('#global-query').evaluate((input) => input === document.activeElement));
     await page.locator('#global-query').fill('OpenAI');
     await page.locator('#global-query').press('Enter');
-    await page.waitForURL('**/news.html?q=OpenAI');
+    await page.waitForURL((url) => ['/news', '/news.html'].includes(url.pathname) && url.searchParams.get('q') === 'OpenAI');
     await page.waitForLoadState('networkidle');
     assert(await page.locator('#filterable-stories .story-item:visible').count() > 0);
     checks.push('Header search navigates to filtered results');
