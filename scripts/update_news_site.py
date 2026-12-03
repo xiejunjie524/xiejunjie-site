@@ -30,14 +30,16 @@ HERO_TITLE = '读懂下一代<br>科技趋势<br><span class="grad">从模型到
 
 
 def sh(cmd, cwd=None, timeout=180):
-    return subprocess.run(cmd, cwd=cwd, shell=True, text=True, capture_output=True, timeout=timeout)
+    return subprocess.run(cmd, cwd=cwd, shell=False, encoding='utf-8', errors='replace',
+                          capture_output=True, timeout=timeout)
 
 
 def fetch_with_skill():
     script = NEWS_SKILL / "scripts/fetch_news.py"
     if not script.exists():
         return []
-    cmd = f"python3 {script} --source hackernews,github,huggingface --keyword '{KEYWORDS}' --limit 6 --no-save"
+    cmd = [sys.executable, str(script), '--source', 'hackernews,github,huggingface',
+           '--keyword', KEYWORDS, '--limit', '6', '--no-save']
     p = sh(cmd, cwd=NEWS_SKILL, timeout=240)
     if p.returncode != 0:
         print("skill fetch failed", p.stderr[-500:], file=sys.stderr)
@@ -241,6 +243,54 @@ def render_rss(items):
     (ROOT / 'feed.xml').write_text(rss, encoding='utf-8')
 
 
+def publish_generated_files():
+    if not (ROOT / '.git').exists():
+        return False
+
+    generated_paths = ['index.html', 'news.html', 'rss.xml', 'feed.xml', 'articles/*.html']
+    added = sh(['git', 'add', '--', *generated_paths], cwd=ROOT)
+    if added.returncode:
+        raise SystemExit(f'git add failed: {added.stderr.strip()[-500:]}')
+
+    diff = sh(['git', 'diff', '--cached', '--quiet', '--', *generated_paths], cwd=ROOT)
+    if diff.returncode == 0:
+        print('generated files are unchanged; no commit or deploy needed')
+        return False
+    if diff.returncode != 1:
+        raise SystemExit(f'git diff failed: {diff.stderr.strip()[-500:]}')
+
+    message = f"feat: update tech news {datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC}"
+    committed = sh(['git', 'commit', '--only', '-m', message, '--', *generated_paths], cwd=ROOT)
+    if committed.stdout.strip():
+        print(committed.stdout.strip())
+    if committed.returncode:
+        raise SystemExit(f'git commit failed: {committed.stderr.strip()[-500:]}')
+
+    push = sh(['git', 'push', 'origin', 'HEAD:main'], cwd=ROOT, timeout=120)
+    if push.stdout.strip():
+        print(push.stdout.strip())
+    if push.returncode:
+        raise SystemExit(f'git push failed: {push.stderr.strip()[-700:]}')
+    print('generated files pushed to origin/main')
+
+    token = os.environ.get('CLOUDFLARE_API_TOKEN')
+    account = os.environ.get('CLOUDFLARE_ACCOUNT_ID')
+    if token and account:
+        deploy = sh(
+            ['npx.cmd' if os.name == 'nt' else 'npx', 'wrangler', 'pages', 'deploy', '.',
+             '--project-name', 'xiejunjie-site', '--branch', 'main', '--commit-dirty=true'],
+            cwd=ROOT,
+            timeout=300,
+        )
+        if deploy.stdout.strip():
+            print(deploy.stdout.strip())
+        if deploy.returncode:
+            raise SystemExit(f'Cloudflare Pages deploy failed: {deploy.stderr.strip()[-700:]}')
+    else:
+        print('Cloudflare Pages direct deploy credentials are not configured; relying on the connected Git deployment.')
+    return True
+
+
 def main():
     ARTICLES.mkdir(exist_ok=True)
     raw = fetch_with_skill()
@@ -261,20 +311,7 @@ def main():
     render_index(rendered)
     render_rss(rendered)
     print(f"updated {len(rendered)} items at {datetime.now():%F %T}")
-    if (ROOT / '.git').exists():
-        sh('git add index.html news.html rss.xml feed.xml articles/*.html scripts/update_news_site.py styles.css contact.html about.html api.html projects.html', cwd=ROOT)
-        diff = sh('git diff --cached --quiet', cwd=ROOT)
-        if diff.returncode != 0:
-            sh(f'git commit -m "feat: improve tech media site polish {datetime.now():%Y-%m-%d}"', cwd=ROOT)
-        push = sh('git push origin main', cwd=ROOT, timeout=120)
-        if push.returncode != 0:
-            print('git push skipped/failed:', push.stderr.strip()[-300:], file=sys.stderr)
-        token = os.environ.get('CLOUDFLARE_API_TOKEN')
-        account = os.environ.get('CLOUDFLARE_ACCOUNT_ID')
-        if token and account:
-            deploy = sh('CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_TOKEN" CLOUDFLARE_ACCOUNT_ID="$CLOUDFLARE_ACCOUNT_ID" npx wrangler pages deploy . --project-name xiejunjie-site --branch main --commit-dirty=true', cwd=ROOT, timeout=300)
-            if deploy.returncode != 0:
-                print('cloudflare pages deploy skipped/failed:', deploy.stderr.strip()[-500:], file=sys.stderr)
+    publish_generated_files()
 
 
 if __name__ == '__main__':
