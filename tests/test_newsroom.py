@@ -132,6 +132,16 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(len(diverse_stories(items, 2)), 2)
         self.assertEqual(diverse_stories(items, 2)[1]['source_id'], 'mit')
 
+    def test_homepage_briefs_skip_reworded_coverage_of_the_same_story(self):
+        first = sample('verge', title='Sanders Declares a National Emergency on AI')
+        distinct = sample('mit', title='Researchers Build a New Robotics Benchmark')
+        repeated = sample(
+            'techcrunch',
+            title="Bernie Sanders declares AI a 'national emergency' and calls upon Congress",
+        )
+        selected = diverse_stories([first, distinct, repeated], 5)
+        self.assertEqual([item['title'] for item in selected], [first['title'], distinct['title']])
+
     def test_total_source_failure_leaves_published_files_untouched(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

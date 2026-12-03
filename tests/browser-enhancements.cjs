@@ -76,6 +76,7 @@ const options = { viewport: { width: 1440, height: 1000 }, locale: 'zh-CN', time
     await page.screenshot({ path: path.join(output, 'news-enhanced-mobile.png') });
     checks.push('Expanded search controls fit five mobile/tablet/desktop widths');
 
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(base + '/', { waitUntil: 'networkidle' });
     await page.locator('#main-nav a[href="/news"]').click();
     await page.waitForLoadState('networkidle');

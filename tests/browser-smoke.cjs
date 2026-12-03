@@ -139,8 +139,26 @@ const output = path.resolve(__dirname, '..', '.verification');
       assert(buttons.every((button) => button.name), `${route}: named buttons`);
     }
     await visit('/');
-    await page.locator('#menu-toggle').click();
-    assert.equal(await page.locator('#menu-toggle').getAttribute('aria-expanded'), 'true');
+    await page.setViewportSize({ width: 320, height: 844 });
+    const navigation = page.locator('#main-nav');
+    const menuToggle = page.locator('#menu-toggle');
+    assert.equal(await navigation.isVisible(), false, 'Mobile navigation is collapsed by default');
+    await menuToggle.click();
+    assert.equal(await menuToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await menuToggle.getAttribute('aria-label'), '关闭导航');
+    assert.equal(await menuToggle.getAttribute('title'), '关闭导航');
+    assert(await navigation.isVisible());
+    assert.equal(await navigation.locator('a').evaluateAll((links) => links.every((link) => {
+      const bounds = link.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth;
+    })), true, 'Every expanded navigation link fits the narrow viewport');
+    await page.keyboard.press('Escape');
+    assert.equal(await navigation.isVisible(), false);
+    assert.equal(await menuToggle.evaluate((button) => button === document.activeElement), true);
+    assert.equal(await menuToggle.getAttribute('title'), '打开导航');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await menuToggle.click();
+    assert.equal(await navigation.isVisible(), true);
     await page.locator('#main-nav a[href="/news?category=hardware"]').click();
     await page.waitForLoadState('networkidle');
     assert.equal(await page.locator('.filter-tab.active').getAttribute('data-filter'), 'hardware');
@@ -150,7 +168,7 @@ const output = path.resolve(__dirname, '..', '.verification');
     await page.locator('#theme-toggle').click();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     await page.locator('#theme-toggle').click();
-    checks.push('Mobile navigation, theme, named controls, and six page layouts');
+    checks.push('Mobile navigation collapses, fits 320px, closes by Escape, and restores focus; theme and page controls work');
 
     const discovery = await page.evaluate(async () => {
       const feedResponse = await fetch('/rss.xml', { cache: 'no-cache' });

@@ -91,19 +91,34 @@
   });
   const menuToggle = $('#menu-toggle');
   const navigation = $('#main-nav');
-  menuToggle?.addEventListener('click', () => {
-    const open = navigation.classList.toggle('mobile-open');
+  function setMenuOpen(open) {
+    if (!menuToggle || !navigation) return;
+    navigation.classList.toggle('mobile-open', open);
     menuToggle.setAttribute('aria-expanded', String(open));
-    menuToggle.setAttribute('aria-label', open ? '收起导航' : '打开导航');
+    const label = open ? '关闭导航' : '打开导航';
+    menuToggle.setAttribute('aria-label', label);
+    menuToggle.title = label;
+    menuToggle.replaceChildren(svgIcon(open ? 'x' : 'menu'));
+  }
+  menuToggle?.addEventListener('click', () => {
+    setMenuOpen(menuToggle.getAttribute('aria-expanded') !== 'true');
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       const hadFocus = searchPanel?.contains(document.activeElement);
+      const menuWasOpen = navigation?.classList.contains('mobile-open');
       closeSearch();
       if (hadFocus) searchToggle?.focus();
-      navigation?.classList.remove('mobile-open');
-      menuToggle?.setAttribute('aria-expanded', 'false');
-      menuToggle?.setAttribute('aria-label', '打开导航');
+      if (menuWasOpen) {
+        setMenuOpen(false);
+        menuToggle.focus();
+      }
+    }
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (navigation?.classList.contains('mobile-open')
+      && !navigation.contains(event.target) && !menuToggle?.contains(event.target)) {
+      setMenuOpen(false);
     }
   });
 

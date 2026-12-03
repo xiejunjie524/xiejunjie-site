@@ -4,6 +4,8 @@ from __future__ import annotations
 import html
 import hashlib
 import json
+import re
+import unicodedata
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -37,15 +39,48 @@ def article_link(item):
     return '/articles/' + item['slug'] + '.html'
 
 
+HEADLINE_STOPWORDS = {
+    'a', 'an', 'and', 'are', 'as', 'at', 'be', 'before', 'by', 'for', 'from',
+    'how', 'in', 'into', 'is', 'of', 'on', 'or', 'the', 'their', 'to', 'with',
+    'ai', 'artificial', 'intelligence', 'new', 'says', 'said',
+}
+
+
+def headline_terms(title):
+    normalized = unicodedata.normalize('NFKC', title).casefold()
+    terms = set(re.findall(r'[a-z0-9]{3,}', normalized)) - HEADLINE_STOPWORDS
+    for run in re.findall(r'[\u3400-\u9fff]+', normalized):
+        terms.update(run[index:index + 3] for index in range(len(run) - 2))
+    return terms
+
+
+def headlines_overlap(first, second):
+    first_terms = headline_terms(first)
+    second_terms = headline_terms(second)
+    if not first_terms or not second_terms:
+        return False
+    shared = len(first_terms & second_terms)
+    return shared >= 3 and shared / min(len(first_terms), len(second_terms)) >= 0.75
+
+
+def is_repeated_headline(item, selected):
+    return any(headlines_overlap(item['title'], row['title']) for row in selected)
+
+
 def diverse_stories(items, limit):
     selected, seen = [], set()
     for item in items:
-        if item['source_id'] not in seen:
+        if item['source_id'] not in seen and not is_repeated_headline(item, selected):
             selected.append(item)
             seen.add(item['source_id'])
         if len(selected) == limit:
             return selected
-    return (selected + [item for item in items if item not in selected])[:limit]
+    for item in items:
+        if item not in selected and not is_repeated_headline(item, selected):
+            selected.append(item)
+            if len(selected) == limit:
+                break
+    return selected
 
 
 class Newsroom:
@@ -89,7 +124,7 @@ class Newsroom:
         nav += f'<a href="/projects.html" {"aria-current=page" if active == "topics" else ""}>专题</a>'
         return f'''<a class="skip-link" href="#main">跳到正文</a>
 <header class="site-header">
-  <div class="utility-bar wrap"><span>{day:%Y 年 %m 月 %d 日} · 星期{weekday}</span><div><a href="/sources.html">资讯来源</a><a href="/about.html">关于我们</a><a href="/rss.xml">{icon('rss')}RSS</a></div></div>
+  <div class="utility-band"><div class="utility-bar wrap"><span>{day:%Y 年 %m 月 %d 日} · 星期{weekday}</span><div><a href="/sources.html">资讯来源</a><a href="/about.html">关于我们</a><a href="/rss.xml">{icon('rss')}RSS</a></div></div></div>
   <div class="masthead wrap"><a class="brand" href="/" aria-label="前沿科技观察 首页"><span class="brand-mark">{icon('scan-line')}</span><span><strong>{SITE_TITLE}</strong><small>FRONTIER TECH OBSERVER</small></span></a>
     <span class="masthead-note">追踪技术进展，连接真实世界。</span>
     <div class="header-tools"><button class="icon-button" type="button" id="search-toggle" aria-expanded="false" aria-controls="header-search" aria-label="搜索资讯" title="搜索资讯">{icon('search')}</button><a class="icon-button saved-link" href="/saved.html" aria-label="稍后读" title="稍后读">{icon('bookmark')}<span id="saved-count" hidden></span></a><button class="icon-button" type="button" id="theme-toggle" aria-label="切换深色模式" title="切换深色模式">{icon('moon', 'theme-moon')}{icon('sun', 'theme-sun')}</button><a class="subscribe-button" href="/rss.xml">{icon('rss')}<span>订阅资讯</span></a><button class="icon-button menu-toggle" type="button" id="menu-toggle" aria-expanded="false" aria-controls="main-nav" aria-label="打开导航">{icon('menu')}</button></div>
