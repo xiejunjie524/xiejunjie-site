@@ -151,13 +151,28 @@ const output = path.resolve(__dirname, '..', '.verification');
     await page.locator('#theme-toggle').click();
     checks.push('Mobile navigation, theme, named controls, and six page layouts');
 
-    const feed = await context.request.get(base + '/rss.xml');
-    assert.equal(feed.status(), 200);
-    assert((await feed.text()).includes('<source '));
-    const sitemap = await context.request.get(base + '/sitemap.xml');
-    assert.equal(sitemap.status(), 200);
-    const missing = await context.request.get(base + '/definitely-missing-page-123');
+    const discovery = await page.evaluate(async () => {
+      const feedResponse = await fetch('/rss.xml', { cache: 'no-cache' });
+      const feedText = await feedResponse.text();
+      const feed = new DOMParser().parseFromString(feedText, 'application/xml');
+      const sitemapResponse = await fetch('/sitemap.xml', { cache: 'no-cache' });
+      const sitemap = new DOMParser().parseFromString(await sitemapResponse.text(), 'application/xml');
+      return { rssStatus: feedResponse.status, rssItems: feed.querySelectorAll('item').length,
+        attributed: feedText.includes('<source '), sitemapStatus: sitemapResponse.status,
+        sitemapLocations: sitemap.querySelectorAll('loc').length };
+    });
+    assert.equal(discovery.rssStatus, 200);
+    assert(discovery.rssItems > 0 && discovery.attributed);
+    assert.equal(discovery.sitemapStatus, 200);
+    assert(discovery.sitemapLocations > 0);
+    const missingPage = await context.newPage();
+    missingPage.on('pageerror', (error) => errors.push(error.message));
+    const missing = await missingPage.goto(base + '/definitely-missing-page-123', { waitUntil: 'networkidle' });
     assert.equal(missing.status(), 404);
+    if (!['127.0.0.1', 'localhost'].includes(new URL(base).hostname)) {
+      assert((await missingPage.locator('h1').textContent()).includes('这一页暂时不在这里'));
+    }
+    await missingPage.close();
     checks.push('RSS, sitemap, and genuine 404 status');
     assert.deepEqual(errors, [], 'No browser runtime or console errors');
     const report = { base, checks, totalNews: total, localBrowserMetrics: metrics, errors, checkedAt: new Date().toISOString() };
