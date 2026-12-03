@@ -227,6 +227,12 @@
       visual.setAttribute('aria-hidden', 'true');
       const image = element('img', 'story-image');
       image.src = item.image;
+      const variants = (Array.isArray(item.image_variants) ? item.image_variants : []).filter(variant =>
+        /^\/assets\/news\/[a-z0-9-]+\.webp$/i.test(variant.src || '') && Number.isInteger(variant.width) && variant.width > 0);
+      if (variants.length) {
+        image.srcset = variants.map(variant => `${variant.src} ${variant.width}w`).join(', ');
+        image.sizes = '(max-width: 640px) 102px, (max-width: 1150px) 155px, 190px';
+      }
       image.alt = '';
       image.width = 960;
       image.height = 600;

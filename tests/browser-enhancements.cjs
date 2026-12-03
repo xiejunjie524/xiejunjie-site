@@ -67,6 +67,15 @@ const options = { viewport: { width: 1440, height: 1000 }, locale: 'zh-CN', time
     assert.equal(await page.locator('#main-nav a[href="/news?category=research"]').getAttribute('aria-current'), 'page');
     checks.push('Back navigation and active navigation follow the selected topic');
     await clear();
+    for (const category of ['automotive', 'digital', 'technology']) {
+      await page.locator(`[data-filter="${category}"]`).click();
+      await ready();
+      assert(await page.locator('#filterable-stories .story-item').count() > 0, `${category}: populated category`);
+      assert(await page.locator('#filterable-stories .story-item').evaluateAll((rows, selected) => rows.every(row => row.dataset.category === selected), category));
+      assert.equal(await page.locator(`#main-nav a[href="/news?category=${category}"]`).getAttribute('aria-current'), 'page');
+    }
+    checks.push('Automotive, digital, and science categories contain matching stories and update navigation');
+    await clear();
     await page.screenshot({ path: path.join(output, 'news-enhanced-desktop.png') });
     for (const width of [320, 360, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 844 });
@@ -76,6 +85,18 @@ const options = { viewport: { width: 1440, height: 1000 }, locale: 'zh-CN', time
     await page.screenshot({ path: path.join(output, 'news-enhanced-mobile.png') });
     checks.push('Expanded search controls fit five mobile/tablet/desktop widths');
 
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto(base + '/', { waitUntil: 'networkidle' });
+    const homeLinks = await page.locator('main h2 a, main h3 a, .briefs li a').evaluateAll(links => links.map(link => link.getAttribute('href')));
+    assert(homeLinks.length > 15);
+    assert.equal(homeLinks.length, new Set(homeLinks).size, 'Homepage sections do not repeat article links');
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(await page.locator('.lead-story .story-meta').evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 11));
+    const leadArticle = await page.locator('.lead-story h2 a').getAttribute('href');
+    await page.goto(base + leadArticle, { waitUntil: 'networkidle' });
+    assert(await page.locator('.article-original-action .original-link').isVisible());
+    assert(await page.locator('.article-original-action').evaluate(el => el.getBoundingClientRect().top < innerHeight));
+    checks.push('Homepage stories are unique; mobile metadata is readable and the original-source action appears early');
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(base + '/', { waitUntil: 'networkidle' });
     await page.locator('#main-nav a[href="/news"]').click();

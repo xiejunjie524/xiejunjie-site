@@ -9,6 +9,7 @@ const icons = {
   'arrow-up': 'ArrowUp', 'arrow-down': 'ArrowDown', 'chevron-right': 'ChevronRight',
   'flask-conical': 'FlaskConical', sparkles: 'Sparkles', 'code-2': 'Code2', cpu: 'Cpu',
   'globe-2': 'Globe2', plus: 'Plus', copy: 'Copy', link: 'Link', 'share-2': 'Share2',
+  'car-front': 'CarFront', smartphone: 'Smartphone', orbit: 'Orbit',
   clock: 'Clock', archive: 'Archive', check: 'Check', x: 'X',
 };
 const escape = (value) => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;');

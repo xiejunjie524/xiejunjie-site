@@ -67,20 +67,33 @@ def is_repeated_headline(item, selected):
     return any(headlines_overlap(item['title'], row['title']) for row in selected)
 
 
-def diverse_stories(items, limit):
+def diverse_stories(items, limit, excluded=()):
     selected, seen = [], set()
     for item in items:
+        if item in excluded or is_repeated_headline(item, excluded):
+            continue
         if item['source_id'] not in seen and not is_repeated_headline(item, selected):
             selected.append(item)
             seen.add(item['source_id'])
         if len(selected) == limit:
             return selected
     for item in items:
-        if item not in selected and not is_repeated_headline(item, selected):
+        if item not in selected and item not in excluded and not is_repeated_headline(item, list(excluded) + selected):
             selected.append(item)
             if len(selected) == limit:
                 break
     return selected
+
+
+def lead_story(items, built_at):
+    now = parse_date(built_at)
+    recent = [item for item in items if now - article_time(item) <= timedelta(hours=24)] or items
+    def score(item):
+        substance = bool(re.search(r'发布|推出|上线|开源|量产|交付|获批|launch|release|introduc|available', item['title'], re.I))
+        return (3 * (item.get('lang') == 'zh') + 2 * bool(item.get('summary'))
+                + 2 * bool(item.get('image')) + 2 * substance
+                + (item.get('kind') in ('official', 'research')), article_time(item))
+    return max(recent, key=score)
 
 
 class Newsroom:
@@ -109,11 +122,22 @@ class Newsroom:
     def save_button(self, item):
         return f'<button class="icon-button bookmark-button" type="button" data-save="{esc(item.get("canonical_slug") or item["slug"])}" aria-label="收藏这条资讯" aria-pressed="false" title="稍后读">{icon("bookmark")}</button>'
 
-    def image(self, item, lead=False):
+    def image(self, item, lead=False, variant='row'):
         if not item.get('image'):
             return ''
         loading = 'fetchpriority="high" loading="eager"' if lead else 'loading="lazy" decoding="async"'
-        return f'<img class="story-image" src="{esc(item["image"])}" alt="" width="960" height="600" {loading}>'
+        responsive = ''
+        if item.get('image_variants'):
+            srcset = ', '.join(f'{row["src"]} {row["width"]}w' for row in item['image_variants'])
+            sizes = '82px' if variant == 'compact' else '(max-width: 640px) 102px, (max-width: 1150px) 155px, 190px'
+            if variant == 'feature':
+                sizes = '(max-width: 640px) calc(100vw - 36px), 400px'
+            if lead:
+                sizes = '(max-width: 640px) calc(100vw - 36px), (max-width: 1150px) 55vw, 560px'
+            if variant == 'article':
+                sizes = '(max-width: 900px) calc(100vw - 50px), 850px'
+            responsive = f' srcset="{esc(srcset)}" sizes="{sizes}"'
+        return f'<img class="story-image" src="{esc(item["image"])}"{responsive} alt="" width="960" height="600" {loading}>'
 
     def header(self, active='home'):
         day = parse_date(self.built_at).astimezone(BEIJING)
@@ -140,7 +164,7 @@ class Newsroom:
         path = public_route(path)
         if item and item.get('canonical_slug'):
             path = '/articles/' + item['canonical_slug']
-        description = description or '追踪人工智能、大模型、开发者工具与智能硬件，汇集官方发布、专业媒体与研究机构的最新进展。'
+        description = description or '追踪汽车、数码、人工智能、芯片与前沿科技，汇集官方发布、专业媒体与研究机构的最新进展。'
         image = (item or {}).get('image') or next((row['image'] for row in self.current if row.get('image')), '')
         metadata = dict(type='WebSite', name=SITE_TITLE, url=SITE_URL)
         if item:
@@ -178,7 +202,7 @@ class Newsroom:
     def story_card(self, item, variant='row'):
         href = article_link(item)
         summary = item.get('summary', '')
-        image = self.image(item)
+        image = self.image(item, variant=variant)
         figure = f'<a class="story-visual" href="{href}" tabindex="-1" aria-hidden="true">{image}</a>' if image else ''
         search = ' '.join([item['title'], summary, item['source'], CATEGORIES.get(item['category'], ('',))[0]]).casefold()
         return f'''<article class="story-item story-{variant} {'has-image' if image else 'text-story'}" data-slug="{esc(item['slug'])}" data-lang="{esc(item.get('lang', 'en'))}" data-category="{esc(item['category'])}" data-source="{esc(item['source_id'])}" data-search="{esc(search)}" data-date="{article_time(item).timestamp():.0f}">{figure}<div class="story-content">{self.source_meta(item)}<h3><a href="{href}" {'lang=en' if item.get('lang') == 'en' else ''}>{esc(item['title'])}</a></h3>{f'<p class="story-summary">{esc(summary)}</p>' if summary else ''}<div class="story-bottom"><a class="read-link" href="{href}">查看摘要{icon('arrow-up-right')}</a>{self.save_button(item)}</div></div></article>'''
@@ -193,22 +217,28 @@ class Newsroom:
         return f'''<aside class="sidebar"><section class="sidebar-section">{self.section_head('值得关注', 'ON THE RADAR', '/sources.html', '全部来源')}<div class="source-links">{source_links}</div></section><section class="subscription-panel"><span class="eyebrow">STAY IN THE LOOP</span>{icon('rss', 'subscription-icon')}<h2>把重要进展，<br>留在阅读列表里。</h2><p>模型、产品、开源与产业动态。</p><a class="button button-dark" href="/rss.xml">订阅 RSS{icon('arrow-up-right')}</a><button class="text-button" type="button" data-copy="{SITE_URL}/rss.xml">{icon('copy')}复制订阅地址</button></section><section class="sidebar-section source-note"><h2>来源透明，信息可追溯。</h2><p>官方发布 {kinds.get('official', 0)} 条 · 研究机构 {kinds.get('research', 0)} 条<br>媒体报道 {kinds.get('media', 0)} 条 · 社区讨论 {kinds.get('community', 0)} 条</p><a class="text-link" href="/about.html#editorial">内容准则{icon('arrow-up-right')}</a></section></aside>'''
 
     def render_home(self):
-        chinese = [item for item in self.current if item.get('lang') == 'zh']
-        lead = next((item for item in chinese if item.get('image')), None) or next((item for item in self.current if item.get('image')), self.current[0])
-        secondary = diverse_stories([item for item in self.current if item['slug'] != lead['slug']], 3)
-        briefs = diverse_stories([item for item in self.current if item not in secondary and item != lead], 5)
+        lead = lead_story(self.current, self.built_at)
+        secondary = diverse_stories(self.current, 3, excluded=[lead])
+        briefs = diverse_stories(self.current, 5, excluded=[lead] + secondary)
+        featured = [lead] + secondary + briefs
+        latest = []
+        for item in self.current:
+            if item not in featured and not is_repeated_headline(item, featured + latest):
+                latest.append(item)
+            if len(latest) == 10:
+                break
         lead_image = self.image(lead, lead=True)
         figure = f'<a class="lead-image" href="{article_link(lead)}" tabindex="-1" aria-hidden="true">{lead_image}</a>' if lead_image else ''
         source_count = len({item['source_id'] for item in self.current})
-        fresh_rows = ''.join(self.story_card(item) for item in self.current[:10])
-        topics = ''.join(f'<a class="topic-strip-item" href="/news.html?category={key}">{icon(value[1].lower().replace("flaskconical", "flask-conical").replace("code2", "code-2").replace("globe2", "globe-2"))}<span>{value[0]}</span><span class="topic-count">{self.counts[key]:02d}</span>{icon("arrow-up-right")}</a>' for key, value in CATEGORIES.items())
-        research = diverse_stories([item for item in self.current if item['kind'] in ('official', 'research')], 3)
+        fresh_rows = ''.join(self.story_card(item) for item in latest)
+        topics = ''.join(f'<a class="topic-strip-item" href="/news.html?category={key}">{icon(re.sub(r"(?<!^)(?=[A-Z])", "-", value[1]).lower().replace("code2", "code-2").replace("globe2", "globe-2"))}<span>{value[0]}</span><span class="topic-count">{self.counts[key]:02d}</span>{icon("arrow-up-right")}</a>' for key, value in CATEGORIES.items())
+        research = diverse_stories([item for item in self.current if item['kind'] in ('official', 'research')], 3, excluded=featured + latest)
         content = f'''<main id="main" class="wrap home-main"><div class="edition-heading"><div><span class="live-dot"></span><h1>今日关注</h1><span class="edition-en">THE DAILY EDIT</span></div><span>{source_count} 个资讯来源 <span class="separator">/</span> 更新于 {date_label(self.built_at, True)} CST</span></div>
-<section class="lead-section" aria-label="头条与快讯"><article class="lead-story">{figure}<div class="lead-content">{self.source_meta(lead)}<h2><a href="{article_link(lead)}">{esc(lead['title'])}</a></h2><p>{esc(lead.get('summary'))}</p><a class="text-link" href="{article_link(lead)}">阅读这条资讯{icon('arrow-up-right')}</a></div></article><div class="secondary-stories">{''.join(self.story_card(item, 'compact') for item in secondary)}</div>{self.briefs(briefs)}</section>
+<section class="lead-section" aria-label="头条与快讯"><article class="lead-story" data-slug="{esc(lead['slug'])}">{figure}<div class="lead-content">{self.source_meta(lead)}<h2><a href="{article_link(lead)}">{esc(lead['title'])}</a></h2><p>{esc(lead.get('summary'))}</p><a class="text-link" href="{article_link(lead)}">阅读这条资讯{icon('arrow-up-right')}</a></div></article><div class="secondary-stories">{''.join(self.story_card(item, 'compact') for item in secondary)}</div>{self.briefs(briefs)}</section>
 <nav class="topic-strip" aria-label="资讯分类">{topics}</nav>
 <div class="content-with-sidebar"><section class="latest-section">{self.section_head('最新资讯', 'LATEST STORIES', '/news.html')}<div class="story-list">{fresh_rows}</div><a class="button button-outline all-stories" href="/news.html">浏览全部资讯{icon('arrow-right')}</a></section>{self.sidebar()}</div>
 <section class="from-source-section">{self.section_head('来自技术现场', 'FIRST-HAND SIGNALS', '/sources.html', '认识这些来源')}<div class="feature-grid">{''.join(self.story_card(item, 'feature') for item in research)}</div></section></main>'''
-        self.write('index.html', 'AI 科技资讯与前沿进展', content)
+        self.write('index.html', '汽车、数码与科技资讯', content)
 
     def render_news(self):
         categories = '<a class="filter-tab active" href="/news.html" data-filter="all" aria-current="true">全部<span>' + str(len(self.current)) + '</span></a>'
@@ -225,6 +255,8 @@ class Newsroom:
         content = content.replace('<div class="filter-toolbar">', scopes + '<div class="filter-toolbar">', 1)
         warning = '<div class="search-warning" id="search-warning" role="status" hidden><p>往期索引暂不可用，当前结果仅含最近资讯。</p><button class="text-button" id="retry-search" type="button">重试全站搜索</button></div>'
         content = content.replace('<div class="story-list" id="filterable-stories">', warning + f'<h2 class="sr-only">资讯列表</h2><div class="story-list" id="filterable-stories" data-total="{len(self.current)}">', 1)
+        content = content.replace('来自全球技术团队、研究机构与科技媒体的最新进展。', '汽车、数码、AI、芯片与前沿科技，按主题追踪最新进展。')
+        content = content.replace('搜索模型、产品、公司或关键词', '搜索汽车、手机、模型、公司或关键词')
         self.write('news.html', '最新资讯', content, active='news', body_class='news-page')
 
     def render_article(self, item):
@@ -237,7 +269,7 @@ class Newsroom:
         summary = item.get('summary', '')
         excerpt_block = f'<p class="article-excerpt" {"lang=en" if item.get("lang") == "en" else ""}>{esc(summary)}</p>' if summary else '<p class="article-excerpt muted">该订阅源未提供公开摘要。</p>'
         legacy_note = '<p class="archive-notice">历史收录条目，相关产品与信息可能已有后续变化。</p>' if item.get('legacy') else ''
-        image = self.image(item, lead=True)
+        image = self.image(item, lead=True, variant='article')
         figure = f'<figure class="article-figure">{image}<figcaption>图片来自 {esc(item["source"])} 的公开发布页面。</figcaption></figure>' if image else ''
         publication = '原始发布时间' if item.get('published_at') else '本站收录时间'
         has_original = public_route(item['url']).rstrip('/') != public_route(SITE_URL + article_link(item)).rstrip('/')
@@ -247,6 +279,10 @@ class Newsroom:
             secondary_link = f'<a class="button button-outline" href="{esc(item["url"])}" target="_blank" rel="noopener noreferrer">阅读原文{icon("arrow-up-right")}</a>'
             content = content.replace(primary_link, '<p class="archive-notice">此历史条目的原始来源链接缺失，暂不能提供原文入口。</p>')
             content = content.replace(secondary_link, '')
+        else:
+            primary_link = f'<a class="button button-dark original-link" href="{esc(item["url"])}" target="_blank" rel="noopener noreferrer">前往 {esc(item["source"])} 阅读原文{icon("arrow-up-right")}</a>'
+            content = content.replace(primary_link, '', 1)
+            content = content.replace('</header>', f'<div class="article-original-action">{primary_link}</div></header>', 1)
         self.write('articles/' + item['slug'] + '.html', item['title'], content, active='news', description=summary or item['title'], item=item, body_class='article-page')
 
     def render_topics(self):
@@ -257,6 +293,7 @@ class Newsroom:
             blocks.append(f'<section class="topic-section" id="{key}"><div class="topic-heading"><div><span class="eyebrow">TOPIC / 0{index}</span><h2>{label}</h2><p>{description}</p></div><a class="text-link" href="/news.html?category={key}">全部 {self.counts[key]} 条{icon("arrow-up-right")}</a></div><div class="feature-grid">{stories}</div></section>')
         jump_links = ''.join(f'<a href="#{key}">{label}{icon("arrow-down")}</a>' for key, (label, _, _) in CATEGORIES.items())
         content = f'<main id="main" class="wrap page-main"><header class="page-heading"><span class="eyebrow">THE BIG PICTURE</span><h1>专题观察<span class="heading-dot">.</span></h1><p>沿着五条技术主线，持续跟踪 AI 的下一步。</p></header><nav class="topic-jumps" aria-label="专题目录">{jump_links}</nav>{"".join(blocks)}</main>'
+        content = content.replace('沿着五条技术主线，持续跟踪 AI 的下一步。', '从汽车与数码，到人工智能与科学发现，持续追踪技术走入生活的每一步。')
         self.write('projects.html', '专题观察', content, active='topics')
 
     def render_sources(self):
@@ -272,10 +309,15 @@ class Newsroom:
             count = sum(row['source_id'] == source['id'] for row in self.current)
             cards.append(f'<article class="source-directory-card"><div class="source-card-top"><span class="source-avatar">{esc(source["name"][:2])}</span><span class="status-badge {state_class}"><span></span>{state}</span></div><span class="eyebrow source-kind">{KIND_LABELS[source["kind"]]} · {"中文" if source["lang"] == "zh" else "ENGLISH"}</span><h2><a href="{esc(source["url"])}" target="_blank" rel="noopener noreferrer">{esc(source["name"])}{icon("arrow-up-right")}</a></h2><p>{source["description"]}</p><div class="source-card-bottom"><a href="/news.html?source={source["id"]}">{count} 条在列资讯{icon("arrow-right")}</a><span>{checked} 检查</span></div></article>')
         content = f'<main id="main" class="wrap page-main"><header class="page-heading"><span class="eyebrow">OPEN SOURCES, CLEAR CONTEXT</span><h1>资讯来源<span class="heading-dot">.</span></h1><p>从一手发布到专业报道，每一条资讯都有来处。</p></header><div class="source-stats"><div><strong>{len(SOURCES):02d}</strong><span>公开订阅源</span></div><div><strong>{successful:02d}</strong><span>本轮采集成功</span></div><div><strong>6h</strong><span>计划更新间隔</span></div><p>最近检查 {date_label(self.built_at)} CST<br>状态反映最近一次采集结果。</p></div><div class="source-directory">{"".join(cards)}</div><section class="source-policy"><h2>来源如何进入这里</h2><p>优先采用官方博客、研究机构和专业媒体的公开 RSS / Atom。社区讨论单独标注；同一原始链接去重；通用科技订阅源按 AI 主题筛选。原始发布时间与本站收录时间分别记录。</p><a class="text-link" href="/contact.html">推荐资讯来源{icon("arrow-up-right")}</a></section></main>'
+        content = content.replace('通用科技订阅源按 AI 主题筛选', '综合科技订阅源覆盖汽车、数码、AI、科学与互联网，并按内容分类')
         self.write('sources.html', '资讯来源', content, active='sources')
 
     def render_info(self):
         about = '''<header class="page-heading"><span class="eyebrow">ABOUT THE OBSERVER</span><h1>关注技术，也关注它的去向<span class="heading-dot">.</span></h1><p>前沿科技观察是一份独立的 AI 科技资讯索引。</p></header><div class="prose-layout"><article class="prose"><h2>我们关注什么</h2><p>模型能力如何进步，产品如何被使用，开发者如何工作，以及芯片、机器人和技术治理如何影响现实生活。这些变化值得持续跟踪，也值得回到原始信息核对。</p><p>这里汇集中文科技报道、国际专业媒体与技术团队的一手发布，为每条资讯保留来源、发布时间和原文入口。</p><h2 id="editorial">内容准则</h2><h3>出处清楚</h3><p>标题与简短摘要来自公开订阅源。官方发布、媒体报道、研究机构和社区讨论分别标注，社区热度不作为事实真实性的证明。</p><h3>保留上下文</h3><p>保留原始标题与原文语言，不把通用段落包装成原创报道。来源没有提供摘要时明确说明。历史条目保留原链接，并提示时效性。</p><h3>时间准确</h3><p>优先展示原始发布时间；无法确定时标注本站收录时间。RSS 使用稳定的条目标识，避免把旧消息重新标记为新发布。</p><h3>尊重原作者</h3><p>本站提供发现与索引，不转载完整报道。文章与图片版权归原发布方；完整论证、数据和后续更正以原文为准。</p><h2>更正与反馈</h2><p>如发现标题、来源、时间或版权问题，请附上对应页面地址与更正依据。收到后会核对并处理。</p><a class="button button-dark" href="/contact.html">联系与反馈</a></article><aside class="about-aside"><span class="eyebrow">OUR FOCUS</span><h2>五个方向，<br>一条技术主线。</h2><ul><li>大模型与研究</li><li>AI 产品与应用</li><li>开发者工具</li><li>智能硬件</li><li>产业与政策</li></ul></aside></div>'''
+        about = about.replace('独立的 AI 科技资讯索引', '独立的综合科技资讯索引')
+        about = about.replace('模型能力如何进步，产品如何被使用，开发者如何工作，以及芯片、机器人和技术治理如何影响现实生活。', '汽车与出行如何变化，手机、电脑和影像产品如何迭代，人工智能、芯片、科学发现与开发工具如何影响现实生活。')
+        about = about.replace('五个方向，<br>一条技术主线。', '从科技现场，<br>到日常生活。')
+        about = about.replace('<ul><li>大模型与研究</li>', '<ul><li>汽车与出行</li><li>数码与消费电子</li><li>前沿科技与科学</li><li>大模型与研究</li>')
         self.write('about.html', '关于我们与内容准则', f'<main id="main" class="wrap page-main">{about}</main>', active='about')
         contact = f'''<header class="page-heading"><span class="eyebrow">LET’S TALK</span><h1>联系与反馈<span class="heading-dot">.</span></h1><p>报道线索、来源推荐、内容更正与合作沟通。</p></header><div class="contact-layout"><section class="contact-primary"><span class="eyebrow">GET IN TOUCH</span><h2>有值得关注的进展？</h2><p>也欢迎指出我们遗漏的细节。</p><div class="contact-channel"><span>QQ</span><strong>2012666862</strong><button class="icon-button" type="button" data-copy="2012666862" aria-label="复制 QQ 号码" title="复制 QQ 号码">{icon('copy')}</button></div><a class="text-link" href="/sources.html">查看现有资讯来源{icon('arrow-up-right')}</a></section><section class="contact-details"><div><span>01</span><h2>报道与来源推荐</h2><p>请附公开链接、发布方和相关背景，便于核对。</p></div><div><span>02</span><h2>更正与版权</h2><p>请附本站页面地址、具体问题与原始依据。</p></div><div><span>03</span><h2>内容合作</h2><p>科技产品、开发者工具与创新硬件相关合作。</p></div></section></div>'''
         self.write('contact.html', '联系与反馈', f'<main id="main" class="wrap page-main">{contact}</main>', active='contact')
@@ -293,7 +335,7 @@ class Newsroom:
     def render_discovery(self):
         rss = ET.Element('rss', {'version': '2.0', 'xmlns:atom': 'http://www.w3.org/2005/Atom'})
         channel = ET.SubElement(rss, 'channel')
-        for key, value in [('title', SITE_TITLE), ('link', SITE_URL + '/'), ('description', '人工智能、大模型、开发者工具与智能硬件资讯索引。'), ('language', 'zh-CN'), ('lastBuildDate', format_datetime(parse_date(self.built_at)))]:
+        for key, value in [('title', SITE_TITLE), ('link', SITE_URL + '/'), ('description', '汽车、数码、人工智能、芯片与前沿科技资讯索引。'), ('language', 'zh-CN'), ('lastBuildDate', format_datetime(parse_date(self.built_at)))]:
             ET.SubElement(channel, key).text = value
         ET.SubElement(channel, 'atom:link', {'href': SITE_URL + '/rss.xml', 'rel': 'self', 'type': 'application/rss+xml'})
         for item in self.current:

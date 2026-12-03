@@ -18,15 +18,22 @@ import xml.etree.ElementTree as ET
 UTC = timezone.utc
 USER_AGENT = 'FrontierTechObserver/2.0 (+https://xiejunjie.indevs.in/about.html)'
 CATEGORIES = {
+    'automotive': ('汽车与出行', 'CarFront', '新车、电动车、电池、智能驾驶与出行技术'),
+    'digital': ('数码与消费', 'Smartphone', '手机、电脑、影像、游戏与消费电子'),
     'research': ('大模型与研究', 'FlaskConical', '模型进展、研究论文与开放生态'),
     'products': ('AI 产品', 'Sparkles', '应用发布、产品迭代与日常体验'),
     'developers': ('开发者工具', 'Code2', '编程助手、开源项目与 Agent'),
     'hardware': ('智能硬件', 'Cpu', '芯片、机器人与端侧智能'),
     'industry': ('产业与政策', 'Globe2', '商业动态、治理与技术的社会影响'),
+    'technology': ('科技前沿', 'Orbit', '科学发现、航天、能源与互联网技术'),
 }
 SOURCES = [
-    dict(id='qbitai', name='量子位', feed='https://www.qbitai.com/feed', url='https://www.qbitai.com/', kind='media', lang='zh', category='products', description='中文人工智能报道与产业动态。'),
-    dict(id='ithome', name='IT之家', feed='https://www.ithome.com/rss/', url='https://www.ithome.com/', kind='media', lang='zh', category='hardware', filter_ai=True, description='筛选人工智能、芯片、机器人与开发工具相关报道。'),
+    dict(id='qbitai', name='量子位', feed='https://www.qbitai.com/feed', url='https://www.qbitai.com/', kind='media', lang='zh', category='products', description='人工智能、智能汽车、研究与科技产业报道。'),
+    dict(id='ithome', name='IT之家', feed='https://www.ithome.com/rss/', url='https://www.ithome.com/', kind='media', lang='zh', category='technology', feed_limit=30, current_limit=18, description='手机、电脑、汽车、AI 与综合科技资讯。'),
+    dict(id='sspai', name='少数派', feed='https://sspai.com/feed', url='https://sspai.com/', kind='media', lang='zh', category='digital', current_limit=10, description='消费电子、软件应用、数字生活与产品体验。'),
+    dict(id='ifanr', name='爱范儿', feed='https://www.ifanr.com/feed', url='https://www.ifanr.com/', kind='media', lang='zh', category='digital', feed_limit=20, current_limit=12, description='数码产品、智能汽车、AI 应用与消费科技。'),
+    dict(id='geekpark', name='极客公园', feed='https://www.geekpark.net/rss', url='https://www.geekpark.net/', kind='media', lang='zh', category='technology', feed_limit=20, current_limit=10, description='前沿科技、创业公司、产品与技术商业观察。'),
+    dict(id='cnbeta', name='cnBeta', feed='https://www.cnbeta.com.tw/backend.php', url='https://www.cnbeta.com.tw/', kind='media', lang='zh', category='technology', feed_limit=30, current_limit=14, filter_tech=True, description='科学、数码、汽车、计算机与互联网科技动态。'),
     dict(id='openai', name='OpenAI', feed='https://openai.com/news/rss.xml', url='https://openai.com/news/', kind='official', lang='en', category='research', description='OpenAI 的研究、产品与公司公告。'),
     dict(id='deepmind', name='Google DeepMind', feed='https://deepmind.google/blog/rss.xml', url='https://deepmind.google/blog/', kind='official', lang='en', category='research', description='Google DeepMind 研究团队的一手进展。'),
     dict(id='google', name='Google AI', feed='https://blog.google/technology/ai/rss/', url='https://blog.google/technology/ai/', kind='official', lang='en', category='products', description='Google AI 产品、应用和技术更新。'),
@@ -151,10 +158,14 @@ def excerpt(value, limit=190):
 def categorize(title, default='products'):
     value = title.lower()
     rules = [
-        ('industry', r'policy|regulat|copyright|funding|acqui|lawsuit|senate|congress|valuation|workforce|safety|融资|估值|收购|监管|版权|裁员|安全|政策'),
-        ('hardware', r'\bgpu\b|\bchip|robot|humanoid|\bcuda\b|\bjetson\b|hardware|on.device|\bblackwell\b|芯片|机器人|硬件|算力|英伟达|端侧|具身|半导体'),
+        ('automotive', r'汽车|新车|车企|车机|车载|车型|电动车|皮卡|轿车|纯电|智驾|自动驾驶|辅助驾驶|无人驾驶|充电桩|动力电池|固态电池|增程|混动|小鹏|比亚迪|蔚来|理想汽车|零跑|极氪|小米汽车|魏牌|特斯拉|丰田|大众汽车|宝马|奔驰|\bsuv\b|\bmpv\b|\bpickup\b|\btesla\b|\bev\b|\bevs\b|electric (?:car|vehicle)|self.driving|autonomous (?:car|driving)|\bautomotive\b|\bwaymo\b|\brivian\b|\bbyd\b'),
+        ('digital', r'手机|平板|笔记本|台式机|相机|镜头|耳机|手表|手环|戒指|头显|显示器|电视|家电|游戏|主机|掌机|数码|影像|折叠屏|路由器|键盘|鼠标|充电宝|\biphone\b|\bipad\b|\bmacbook\b|\bimac\b|\bsmartphone|\bcamera\b|\bheadphone|\bearbud|\blaptop|\bwearable|\bplaystation\b|\bxbox\b|\bnintendo\b|\bpixel \d|\bgalaxy (?:s|z|watch)|\boura\b|\bvision pro\b'),
+        ('industry', r'policy|regulat|copyright|funding|acqui|lawsuit|senate|congress|valuation|workforce|safety|privacy|encrypt|cryptograph|融资|估值|收购|监管|版权|裁员|安全|政策|密码|加密|隐私'),
+        ('hardware', r'\bgpu\b|\bcpu\b|\bchip|robot|humanoid|\bcuda\b|\bjetson\b|hardware|on.device|\bblackwell\b|\bddr\d|\bdram\b|\bhbm\d?|\bssd\b|\bdrone|芯片|机器人|硬件|算力|英伟达|端侧|具身|半导体|处理器|内存|硬盘|无人机'),
         ('developers', r'\bagent|coding|copilot|developer|github|\bcode\b|sdk|\brag\b|antigravity|编程|开发|代码|智能体|工作流|自动化'),
         ('research', r'\bmodel|\bllm|benchmark|research|\bpaper|dataset|training|reinforcement|gemma|模型|论文|研究|训练|推理|开源|多模态|强化学习'),
+        ('products', r'\bai\b|人工智能|openai|anthropic|chatgpt|claude|gemini|deepseek|\bgrok\b|豆包|通义|千问|智谱'),
+        ('technology', r'航天|卫星|火箭|太空|量子|核聚变|新能源|太阳能|科学|通信|互联网|\bspace\b|\bquantum\b|\bfusion\b|\benergy\b|\bsatellite\b'),
     ]
     for category, pattern in rules:
         if re.search(pattern, value, flags=re.I):
@@ -164,6 +175,12 @@ def categorize(title, default='products'):
 
 def is_ai_related(title):
     return bool(re.search(r'\bai\b|人工智能|大模型|机器人|智能体|生成式|深度学习|机器学习|英伟达|算力|芯片|claude|gemini|chatgpt|openai|deepseek|copilot|\bagent\b|通义|千问|智谱|豆包|月之暗面', title, re.I))
+
+
+def is_tech_related(title):
+    return is_ai_related(title) or categorize(title, 'technology') != 'technology' or bool(re.search(
+        r'科技|科学|航天|卫星|火箭|太空|量子|核聚变|新能源|太阳能|通信|互联网|软件|操作系统|浏览器|处理器|内存|硬盘|电池|网络|微软|苹果|谷歌|华为|小米|三星|\bwindows\b|\blinux\b|\bandroid\b|\bios\b|\bddr\d|\bintel\b|\bamd\b|\bscience\b|\bspace\b|\benergy\b|\bquantum\b',
+        title, re.I))
 
 
 def fetch_bytes(url, limit=6_000_000, timeout=18):
@@ -208,7 +225,8 @@ def parse_feed(raw, source, now=None):
                 fields.setdefault(key, text)
         title = plain_text(fields.get('title', ''))
         url = canonical_url(link)
-        if not title or not url or (source.get('filter_ai') and not is_ai_related(title)):
+        if (not title or not url or (source.get('filter_ai') and not is_ai_related(title))
+                or (source.get('filter_tech') and not is_tech_related(title))):
             continue
         published = parse_date(fields.get('pubDate') or fields.get('published') or fields.get('updated') or fields.get('date'))
         if published and published > now + timedelta(minutes=5):
@@ -227,7 +245,7 @@ def parse_feed(raw, source, now=None):
                            summary=summary, published_at=published.isoformat() if published else None,
                            first_seen=now.isoformat(), slug=f'{date_slug}-{title_slug}-{identity[:7]}',
                            image_url=image_url, image='', legacy=False))
-        if len(result) >= 10:
+        if len(result) >= source.get('feed_limit', 10):
             break
     return result
 
@@ -293,14 +311,14 @@ def article_time(item):
     return parse_date(item.get('published_at') or item.get('first_seen')) or datetime(2000, 1, 1, tzinfo=UTC)
 
 
-def select_current(articles, limit=60):
+def select_current(articles, limit=96):
     current = []
     counts = {}
     for item in sorted(articles, key=article_time, reverse=True):
         if item.get('legacy') or item.get('source_id') not in SOURCE_MAP:
             continue
         source = item['source_id']
-        if counts.get(source, 0) >= 6:
+        if counts.get(source, 0) >= SOURCE_MAP[source].get('current_limit', 6):
             continue
         current.append(item)
         counts[source] = counts.get(source, 0) + 1

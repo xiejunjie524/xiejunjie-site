@@ -106,6 +106,9 @@ def validate_site(root):
     for item in search:
         if not (root / 'articles' / (item['slug'] + '.html')).exists():
             errors.append(f'Search result missing: {item["slug"]}')
+        for variant in item.get('image_variants') or []:
+            if not (root / variant['src'].lstrip('/')).is_file():
+                errors.append(f'Missing responsive image: {variant["src"]}')
     if errors:
         raise ValueError('\n'.join(errors[:30]))
     return dict(html_pages=len(files), preserved_redirects=redirects, local_references=len(references),

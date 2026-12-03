@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -9,7 +10,7 @@ from xml.etree import ElementTree as ET
 
 from scripts import news_sources as feeds
 from scripts import update_news_site as updater
-from scripts.site_renderer import Newsroom, diverse_stories
+from scripts.site_renderer import Newsroom, diverse_stories, lead_story
 
 
 NOW = datetime(2026, 12, 3, 6, 0, tzinfo=timezone.utc)
@@ -56,10 +57,48 @@ class FeedParsingTests(unittest.TestCase):
         raw = RSS.replace(b'03 Dec 2026 04:00', b'04 Dec 2026 04:00')
         self.assertEqual(feeds.parse_feed(raw, feeds.SOURCE_MAP['openai'], NOW), [])
 
-    def test_general_tech_source_filters_unrelated_items(self):
-        unrelated = RSS.replace(b'A new coding agent', b'A new mirrorless camera')
-        self.assertEqual(feeds.parse_feed(unrelated, feeds.SOURCE_MAP['ithome'], NOW), [])
+    def test_general_tech_source_includes_cameras_and_cars(self):
+        camera = RSS.replace(b'A new coding agent', b'A new mirrorless camera')
+        car = RSS.replace(b'A new coding agent', '魏牌三车齐发，纯电旗舰开启预订'.encode())
+        self.assertEqual(feeds.parse_feed(camera, feeds.SOURCE_MAP['ithome'], NOW)[0]['category'], 'digital')
+        self.assertEqual(feeds.parse_feed(car, feeds.SOURCE_MAP['ithome'], NOW)[0]['category'], 'automotive')
         self.assertEqual(len(feeds.parse_feed(RSS, feeds.SOURCE_MAP['ithome'], NOW)), 1)
+
+    def test_tech_filter_keeps_science_and_rejects_non_tech_news(self):
+        science = RSS.replace(b'A new coding agent', '核聚变能源取得突破'.encode())
+        unrelated = RSS.replace(b'A new coding agent', b'Local election results and celebrity gossip')
+        self.assertEqual(feeds.parse_feed(science, feeds.SOURCE_MAP['cnbeta'], NOW)[0]['category'], 'technology')
+        self.assertEqual(feeds.parse_feed(unrelated, feeds.SOURCE_MAP['cnbeta'], NOW), [])
+
+    def test_topic_classification_distinguishes_devices_cars_and_ai(self):
+        examples = {
+            '特斯拉推出新的自动驾驶模型': 'automotive',
+            'iPhone 新机搭载 AI 影像芯片': 'digital',
+            'Oura Ring 5 smart wearable review': 'digital',
+            'NVIDIA GPU accelerates inference': 'hardware',
+            '美光送样单条 64GB DDR5-8000 内存': 'hardware',
+            '江西五十铃 M7 皮卡预售': 'automotive',
+            '新款 SUV 智能驾驶系统发布': 'automotive',
+            '我国攻击无人机家族再上新': 'hardware',
+            'OpenAI 与 Anthropic 呼吁升级密码体系': 'industry',
+            'OpenAI and Anthropic introduce new services': 'products',
+            'New language model research': 'research',
+            'AI coding agent SDK release': 'developers',
+            '卫星互联网与量子通信新进展': 'technology',
+        }
+        for title, category in examples.items():
+            with self.subTest(title=title):
+                self.assertEqual(feeds.categorize(title, 'technology'), category)
+
+    def test_general_sources_collect_more_than_ten_stories(self):
+        root = ET.fromstring(RSS)
+        channel = root.find('channel')
+        for index in range(20):
+            item = copy.deepcopy(channel[0])
+            item.find('title').text = f'Smartphone release {index}'
+            item.find('link').text = f'https://example.com/{index}'
+            channel.append(item)
+        self.assertEqual(len(feeds.parse_feed(ET.tostring(root), feeds.SOURCE_MAP['ithome'], NOW)), 21)
 
     def test_untrusted_markup_and_urls_are_rejected(self):
         self.assertEqual(feeds.plain_text('<p>Useful</p><style>evil</style><script>evil</script>'), 'Useful')
@@ -142,6 +181,17 @@ class CatalogTests(unittest.TestCase):
         selected = diverse_stories([first, distinct, repeated], 5)
         self.assertEqual([item['title'] for item in selected], [first['title'], distinct['title']])
 
+    def test_different_homepage_sections_skip_the_same_event(self):
+        lead = sample('verge', title='Sanders Declares a National Emergency on AI')
+        repeated = sample('techcrunch', title="Bernie Sanders declares AI a 'national emergency' and calls upon Congress")
+        different = sample('mit', title='Researchers Build a New Robotics Benchmark')
+        self.assertEqual(diverse_stories([repeated, different], 3, excluded=[lead]), [different])
+
+    def test_old_illustrated_story_does_not_displace_todays_news(self):
+        old = dict(sample(), published_at='2026-11-01T00:00:00+00:00', image='/old.webp', lang='zh')
+        fresh = sample('mit', title='A current science update')
+        self.assertIs(lead_story([old, fresh], NOW.isoformat()), fresh)
+
     def test_total_source_failure_leaves_published_files_untouched(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -206,6 +256,46 @@ class RenderingTests(unittest.TestCase):
         text = (self.root / 'articles' / (self.item['slug'] + '.html')).read_text(encoding='utf-8')
         self.assertIn('原始来源链接缺失', text)
         self.assertNotIn('original-link', text)
+
+    def test_homepage_sections_do_not_repeat_articles(self):
+        items = []
+        for index in range(30):
+            source = ['openai', 'mit', 'github', 'ithome', 'qbitai'][index % 5]
+            item = sample(source, title=f'Story{index} technology{index}')
+            items.append(dict(item, slug=f'unique-{index}'))
+        Newsroom(self.root, items, [], NOW.isoformat()).render_home()
+        text = (self.root / 'index.html').read_text(encoding='utf-8')
+        slugs = re.findall(r'data-slug="([^"]+)"', text)
+        self.assertGreater(len(slugs), 15)
+        self.assertEqual(len(slugs), len(set(slugs)))
+
+    def test_original_link_appears_before_large_article_image(self):
+        self.item['image'] = '/assets/news/example.webp'
+        self.renderer.render_article(self.item)
+        text = (self.root / 'articles' / (self.item['slug'] + '.html')).read_text(encoding='utf-8')
+        self.assertLess(text.index('original-link'), text.index('article-figure'))
+
+    def test_new_topics_are_available_in_navigation_and_filters(self):
+        self.renderer.build()
+        text = (self.root / 'news.html').read_text(encoding='utf-8')
+        for category in ['automotive', 'digital', 'technology']:
+            self.assertIn(f'data-filter="{category}"', text)
+            self.assertIn(f'/news?category={category}', text)
+
+    def test_responsive_images_have_real_smaller_files_and_correct_widths(self):
+        from PIL import Image
+        directory = self.root / 'assets' / 'news'
+        directory.mkdir(parents=True)
+        Image.new('RGB', (960, 600), '#336699').save(directory / 'example.webp')
+        self.item['image'] = '/assets/news/example.webp'
+        updater.prepare_responsive_images(self.root, [self.item])
+        self.assertEqual([row['width'] for row in self.item['image_variants']], [320, 640, 960])
+        for variant in self.item['image_variants']:
+            with Image.open(self.root / variant['src'].lstrip('/')) as image:
+                self.assertEqual(image.width, variant['width'])
+        markup = self.renderer.image(self.item, variant='compact')
+        self.assertIn('example-320.webp 320w', markup)
+        self.assertIn('sizes="82px"', markup)
 
 
 if __name__ == '__main__':

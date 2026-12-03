@@ -124,7 +124,7 @@ def enrich_images(root, articles):
     images_dir.mkdir(parents=True, exist_ok=True)
     Image.MAX_IMAGE_PIXELS = 40_000_000
     current = select_current(articles)
-    candidates = list(dict.fromkeys(item['slug'] for item in current[:20] + [row for row in current if row['lang'] == 'zh'][:10]))
+    candidates = list(dict.fromkeys(item['slug'] for item in current[:24] + [row for row in current if row['lang'] == 'zh'][:16]))
     by_slug = {item['slug']: item for item in articles}
 
     def enrich(slug):
@@ -164,6 +164,32 @@ def enrich_images(root, articles):
         list(executor.map(enrich, candidates))
 
 
+def prepare_responsive_images(root, articles):
+    from PIL import Image
+    variants_by_image = {}
+    for item in articles:
+        image_path = item.get('image', '')
+        if not re.fullmatch(r'/assets/news/[a-z0-9-]+\.webp', image_path):
+            continue
+        path = root / image_path.lstrip('/')
+        if not path.is_file():
+            continue
+        if image_path not in variants_by_image:
+            variants = []
+            with Image.open(path) as original:
+                for width in (320, 640):
+                    if original.width <= width:
+                        continue
+                    target = path.with_name(f'{path.stem}-{width}.webp')
+                    if not target.exists():
+                        resized = original.resize((width, max(1, round(original.height * width / original.width))), Image.Resampling.LANCZOS)
+                        resized.save(target, 'WEBP', quality=76, method=5)
+                    variants.append(dict(width=width, src='/assets/news/' + target.name))
+                variants.append(dict(width=original.width, src=image_path))
+            variants_by_image[image_path] = variants
+        item['image_variants'] = variants_by_image[image_path]
+
+
 def save_catalog(root, articles, statuses, built_at):
     data_dir = root / 'data'
     data_dir.mkdir(exist_ok=True)
@@ -171,7 +197,7 @@ def save_catalog(root, articles, statuses, built_at):
     (data_dir / 'catalog.json').write_text(json.dumps(catalog, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     search = []
     for item in articles:
-        search.append({key: item.get(key) for key in ('slug', 'title', 'summary', 'source', 'source_id', 'category', 'published_at', 'first_seen', 'image', 'legacy', 'lang')})
+        search.append({key: item.get(key) for key in ('slug', 'title', 'summary', 'source', 'source_id', 'category', 'published_at', 'first_seen', 'image', 'image_variants', 'legacy', 'lang')})
     (data_dir / 'search.json').write_text(json.dumps(search, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 
 
@@ -233,6 +259,10 @@ def build_site(no_fetch=False, migrate=False, no_images=False):
             enrich_images(ROOT, articles)
     if not select_current(articles):
         raise SystemExit('No current feed articles available. Run a build without --no-fetch first.')
+    for item in articles:
+        source = SOURCE_MAP.get(item.get('source_id'), {})
+        item['category'] = categorize(item['title'], source.get('category', item.get('category', 'technology')))
+    prepare_responsive_images(ROOT, articles)
     save_catalog(ROOT, articles, statuses, built_at)
     renderer = Newsroom(ROOT, articles, statuses, built_at)
     if migrate:

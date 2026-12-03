@@ -1,6 +1,6 @@
 # Frontier Tech Observer
 
-An independent AI news index at `https://xiejunjie.indevs.in/`, deployed through
+An independent technology news index at `https://xiejunjie.indevs.in/`, deployed through
 the existing Cloudflare Pages Git integration. The established domain and API
 routing are managed separately and are not changed by this project.
 
@@ -19,11 +19,18 @@ Existing article URLs are preserved. Never run a local preview without
 
 ## Content and interface
 
-- Twelve configured RSS/Atom sources, including official teams, research
+- Sixteen configured RSS/Atom sources, including official teams, research
   institutions, Chinese and international media, and labelled community news.
+- Eight topics cover cars and mobility, consumer electronics, AI research and
+  products, developer tools, hardware, industry, and science. General technology
+  sources include IT Home, SSPAI, ifanr, GeekPark, and cnBeta.
 - Original titles, short attributed excerpts, explicit publication or collection
-  times, canonical URL deduplication, and a six-item cap per source.
-- Locally cached and resized WebP images; system fonts and a local Lucide sprite.
+  times, canonical URL deduplication, and source-specific limits. The latest
+  edition contains up to 96 stories; broad Chinese feeds have higher limits.
+- Headline selection considers freshness, substantive releases, attribution,
+  summaries, and images. Homepage sections avoid repeating the same stories.
+- Locally cached WebP images with responsive 320/640-pixel variants, system
+  fonts, and a local Lucide sprite. Small story thumbnails avoid full-size images.
 - Search, topic/source filters, sorting, pagination, local reading lists, dark
   mode, share/copy actions, and responsive news and article layouts.
 - On-demand full-archive search, Chinese/English aliases, language/date filters,

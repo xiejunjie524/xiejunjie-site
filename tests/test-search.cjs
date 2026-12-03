@@ -22,3 +22,13 @@ test('highlight segments preserve the original string', () => { const text = '<i
 test('overlapping highlights are merged', () => assert.equal(search.highlight('AI agents', '智能体').filter((x) => x.marked).length, 1));
 test('empty queries preserve content', () => assert.deepEqual(search.highlight('A title', ''), [{ text: 'A title', marked: false }]));
 test('article paths are clean and reject unsafe slugs', () => { assert.equal(search.articlePath('old-article'), '/articles/old-article'); assert.equal(search.articlePath('../private'), ''); });
+test('automotive and digital categories are searchable in Chinese', () => {
+  const expanded = [
+    { ...items[0], slug: 'ev', title: 'Tesla introduces a new electric vehicle', category: 'automotive' },
+    { ...items[0], slug: 'phone', title: 'Apple smartphone launch', category: 'digital' },
+    { ...items[0], slug: 'science', title: 'A new quantum breakthrough', category: 'technology' },
+  ];
+  assert.deepEqual(search.filter(expanded, { query: '汽车' }).map(x => x.slug), ['ev']);
+  assert.deepEqual(search.filter(expanded, { query: '手机' }).map(x => x.slug), ['phone']);
+  assert.deepEqual(search.filter(expanded, { category: 'technology' }).map(x => x.slug), ['science']);
+});

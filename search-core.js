@@ -4,12 +4,15 @@
   else root.FrontierSearch = api;
 })(globalThis, () => {
   'use strict';
-  const labels = { research: '大模型与研究', products: 'AI 产品', developers: '开发者工具', hardware: '智能硬件', industry: '产业与政策' };
+  const labels = { automotive: '汽车与出行', digital: '数码与消费', research: '大模型与研究', products: 'AI 产品', developers: '开发者工具', hardware: '智能硬件', industry: '产业与政策', technology: '科技前沿' };
   const synonyms = [
     ['英伟达', 'nvidia'], ['谷歌', 'google'], ['微软', 'microsoft'],
     ['人工智能', 'ai', 'artificial intelligence'], ['智能体', 'agent', 'agents', 'ai agent', 'ai agents'],
     ['机器人', 'robot', 'robots', 'robotics', 'humanoid'], ['大模型', 'llm', 'llms', 'language model'],
     ['开源', 'open source', 'open-source'], ['深度求索', 'deepseek'],
+    ['汽车', 'automotive', 'car', 'cars', 'vehicle', 'vehicles'], ['电动车', 'ev', 'electric vehicle', 'electric car'],
+    ['手机', 'smartphone', 'smartphones', 'phone'], ['数码', 'digital', 'consumer electronics'],
+    ['特斯拉', 'tesla'], ['比亚迪', 'byd'], ['苹果', 'apple'], ['三星', 'samsung'],
   ];
   const normalize = (value) => String(value || '').normalize('NFKC').toLocaleLowerCase().replace(/\s+/gu, ' ').trim();
   const dateOf = (item) => {
