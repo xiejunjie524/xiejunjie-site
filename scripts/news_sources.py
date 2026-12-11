@@ -296,6 +296,19 @@ def merge_articles(incoming, existing):
         item['slug'] = old.get('slug') or item['slug']
         item['first_seen'] = old.get('first_seen') or item['first_seen']
         item['image'] = old.get('image') or item.get('image', '')
+        for translated_field, source_field, original_field in (
+            ('title_zh', 'title_zh_for', 'title'),
+            ('summary_zh', 'summary_zh_for', 'summary'),
+        ):
+            if (old.get(translated_field)
+                    and old.get(source_field, old.get(original_field)) == item.get(original_field)):
+                item[translated_field] = old[translated_field]
+                item[source_field] = item.get(original_field, '')
+        if old.get('translation_revision'):
+            item['translation_revision'] = old['translation_revision']
+        if (old.get('title') == item.get('title') and old.get('summary') == item.get('summary')
+                and old.get('translation_attempted_at')):
+            item['translation_attempted_at'] = old['translation_attempted_at']
         merged[url] = item
         titles.add(title_key)
     for item in existing:

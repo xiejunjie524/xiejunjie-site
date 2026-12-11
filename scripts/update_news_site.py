@@ -27,6 +27,7 @@ from scripts.news_sources import (
 from scripts.site_renderer import BEIJING, Newsroom, SITE_URL
 from scripts.site_assets import public_route
 from scripts.check_generated_site import validate_site
+from scripts.news_translation import translate_current_articles
 
 
 def sh(cmd, cwd=None, timeout=180):
@@ -197,7 +198,7 @@ def save_catalog(root, articles, statuses, built_at):
     (data_dir / 'catalog.json').write_text(json.dumps(catalog, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     search = []
     for item in articles:
-        search.append({key: item.get(key) for key in ('slug', 'title', 'summary', 'source', 'source_id', 'category', 'published_at', 'first_seen', 'image', 'image_variants', 'legacy', 'lang')})
+        search.append({key: item.get(key) for key in ('slug', 'title', 'title_zh', 'summary', 'summary_zh', 'source', 'source_id', 'category', 'published_at', 'first_seen', 'image', 'image_variants', 'legacy', 'lang')})
     (data_dir / 'search.json').write_text(json.dumps(search, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
 
 
@@ -257,6 +258,7 @@ def build_site(no_fetch=False, migrate=False, no_images=False):
         built_at = utc_now().isoformat()
         if not no_images:
             enrich_images(ROOT, articles)
+        translate_current_articles(select_current(articles))
     if not select_current(articles):
         raise SystemExit('No current feed articles available. Run a build without --no-fetch first.')
     for item in articles:

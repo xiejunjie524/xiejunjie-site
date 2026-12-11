@@ -26,8 +26,8 @@
     return phrase ? [phrase] : text.split(' ').slice(0, 12).map((term) => synonyms.find((group) => group.includes(term)) || [term]);
   };
   const fields = (item) => ({
-    title: normalize(item.title), source: normalize(item.source),
-    category: normalize(labels[item.category]), summary: normalize(item.summary),
+    title: normalize([item.title, item.title_zh].filter(Boolean).join(' ')), source: normalize(item.source),
+    category: normalize(labels[item.category]), summary: normalize([item.summary, item.summary_zh].filter(Boolean).join(' ')),
   });
   function score(item, groups, query = '') {
     const text = fields(item);

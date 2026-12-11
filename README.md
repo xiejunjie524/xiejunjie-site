@@ -27,6 +27,10 @@ Existing article URLs are preserved. Never run a local preview without
 - Original titles, short attributed excerpts, explicit publication or collection
   times, canonical URL deduplication, and source-specific limits. The latest
   edition contains up to 96 stories; broad Chinese feeds have higher limits.
+- Chinese machine translations for titles and source excerpts of current English
+  stories. Listings and RSS prefer cached Chinese text; article pages retain the
+  English title/excerpt and original-source link. Search indexes both languages,
+  while language filters continue to refer to the original source language.
 - Headline selection considers freshness, substantive releases, attribution,
   summaries, and images. Homepage sections avoid repeating the same stories.
 - Locally cached WebP images with responsive 320/640-pixel variants, system
@@ -59,6 +63,15 @@ Cloudflare Pages is connected to this repository and publishes production at
 tunnel or its API routing. Pages deployment status appears on the generated
 commit as a `Cloudflare Pages` check.
 
+Translation runs during each normal feed refresh using the free Google Translate
+web endpoint, without an API key. It is best-effort: successful results are cached
+in the catalog, source changes invalidate the relevant cached text, failed items
+are retried after 24 hours, and a per-run time budget prevents translation from
+holding up news publishing. This public endpoint has no availability guarantee;
+untranslated stories retain their original text. `--no-fetch` reuses saved
+translations and makes no translation requests. Older archive items are not
+submitted for bulk translation.
+
 Run the publishing tests with:
 
 ```bash
@@ -72,6 +85,7 @@ headers in `_headers`. Browser checks can run with an installed Playwright:
 ```bash
 node tests/browser-smoke.cjs
 node tests/browser-enhancements.cjs
+node tests/browser-bilingual.cjs
 ```
 
 `scripts/build_icons.cjs` regenerates the shipped icon sprite when an installed

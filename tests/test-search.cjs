@@ -15,6 +15,13 @@ test('date boundaries include exactly 24 hours', () => assert.equal(search.filte
 test('invalid or future dates are excluded from date ranges', () => assert.equal(search.filter([{ ...items[0], published_at: 'invalid' }, { ...items[0], published_at: '2027-01-01T00:00:00Z' }], { period: '7d', now }).length, 0));
 test('collection time is used when source date is absent', () => assert.equal(search.filter([{ ...items[0], published_at: null, first_seen: '2026-12-03T05:00:00Z' }], { period: '24h', now }).length, 1));
 test('titles rank above summary-only matches', () => assert.equal(search.filter(items, { query: 'agent' })[0].slug, 'agent'));
+test('translation and original both remain searchable under the original language', () => {
+  const bilingual = [{ ...items[0], title_zh: '新的开源编程智能体', summary_zh: '全新的软件开发流程。' }];
+  for (const query of ['编程', 'open-source', '开发流程', 'developer workflow']) {
+    assert.equal(search.filter(bilingual, { query, language: 'en' })[0].slug, 'agent');
+  }
+  assert.equal(search.filter(bilingual, { language: 'zh' }).length, 0);
+});
 test('oldest sorting is chronological', () => assert.equal(search.filter(items, { sort: 'oldest' })[0].slug, 'old'));
 test('category filtering excludes other topics', () => assert.equal(search.filter(items, { category: 'hardware' }).length, 1));
 test('malicious query remains literal data', () => assert.equal(search.filter(items, { query: '<script>alert(1)</script>' }).length, 0));

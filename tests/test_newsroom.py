@@ -162,6 +162,23 @@ class CatalogTests(unittest.TestCase):
         other = sample('hackernews', url='https://other.example.com/a')
         self.assertEqual(len(feeds.merge_articles([one], [other])), 1)
 
+    def test_refresh_preserves_matching_translations_and_invalidates_source_changes(self):
+        old = sample()
+        old.update(title_zh='新的编程智能体', title_zh_for=old['title'],
+                   summary_zh='来源提供的摘要。', summary_zh_for=old['summary'],
+                   translation_attempted_at=NOW.isoformat())
+        same = feeds.merge_articles([sample()], [old])[0]
+        self.assertEqual(same['title_zh'], old['title_zh'])
+        self.assertEqual(same['summary_zh'], old['summary_zh'])
+        changed_title = feeds.merge_articles([sample(title='A corrected coding agent')], [old])[0]
+        self.assertNotIn('title_zh', changed_title)
+        self.assertEqual(changed_title['summary_zh'], old['summary_zh'])
+        self.assertNotIn('translation_attempted_at', changed_title)
+        changed_summary = feeds.merge_articles([dict(sample(), summary='A corrected excerpt.')], [old])[0]
+        self.assertEqual(changed_summary['title_zh'], old['title_zh'])
+        self.assertNotIn('summary_zh', changed_summary)
+        self.assertNotIn('translation_attempted_at', changed_summary)
+
     def test_one_source_cannot_dominate_selection(self):
         items = [dict(sample(), slug=f'item-{index}') for index in range(12)]
         items.append(sample('mit', title='Different research', url='https://example.com/research'))
@@ -236,6 +253,32 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(entry.findtext('pubDate'), 'Thu, 03 Dec 2026 04:00:00 +0000')
         self.assertTrue(entry.findtext('guid').endswith(self.item['slug'] + '.html'))
         self.assertEqual((self.root / 'rss.xml').read_bytes(), (self.root / 'feed.xml').read_bytes())
+
+    def test_translation_reaches_list_article_search_metadata_and_rss(self):
+        self.item.update(title_zh='新的模型研究', summary_zh='来源的中文摘要。')
+        self.renderer.build()
+        updater.save_catalog(self.root, [self.item], [], NOW.isoformat())
+        card = self.renderer.story_card(self.item)
+        self.assertIn('>新的模型研究</span>', card)
+        self.assertIn('来源的中文摘要。', card)
+        self.assertIn('data-lang="en"', card)
+        self.assertIn('data-original-title=', card)
+        article = (self.root / 'articles' / (self.item['slug'] + '.html')).read_text(encoding='utf-8')
+        self.assertIn('<h1>新的模型研究</h1>', article)
+        self.assertIn('机器翻译 · 英文原题', article)
+        self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', article)
+        self.assertIn('A genuine source excerpt.', article)
+        metadata = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', article).group(1))
+        self.assertEqual(metadata['headline'], self.item['title_zh'])
+        self.assertEqual(metadata['alternateName'], self.item['title'])
+        self.assertEqual(metadata['inLanguage'], 'zh-CN')
+        index = json.loads((self.root / 'data' / 'search.json').read_text(encoding='utf-8'))[0]
+        self.assertEqual(index['title_zh'], self.item['title_zh'])
+        self.assertEqual(index['title'], self.item['title'])
+        rss = ET.parse(self.root / 'rss.xml').find('./channel/item')
+        self.assertEqual(rss.findtext('title'), self.item['title_zh'])
+        self.assertIn(self.item['title'], rss.findtext('description'))
+        self.assertEqual(rss.findtext('pubDate'), 'Thu, 03 Dec 2026 04:00:00 +0000')
 
     def test_no_source_date_is_labelled_as_collection_time(self):
         self.item['published_at'] = None

@@ -3,6 +3,8 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
   const Search = window.FrontierSearch;
+  const displayTitle = (item) => item.title_zh || item.title;
+  const displaySummary = (item) => item.summary_zh || item.summary || '';
   const storageKey = 'frontier-reading-list-v1';
   const safeStorage = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
@@ -195,7 +197,11 @@
     const content = element('div', 'story-content');
     const meta = element('div', 'story-meta');
     meta.append(element('span', 'category-label', Search.labels[item.category] || '历史收录'), element('span', '', item.source));
-    if (item.lang === 'en') meta.appendChild(element('span', 'language', 'EN'));
+    if (item.lang === 'en') {
+      const language = element('span', 'language', 'EN');
+      language.title = item.title_zh ? '英文来源 · 中文为机器翻译' : '英文来源';
+      meta.appendChild(language);
+    }
     const value = item.published_at || item.first_seen;
     if (Search.dateOf(item)) {
       const time = element('time', '', (item.published_at ? '' : '收录 ') + new Intl.DateTimeFormat('zh-CN', {
@@ -205,9 +211,9 @@
       meta.appendChild(time);
     }
     const heading = element('h3');
-    const link = element('a', '', item.title);
+    const link = element('a', '', displayTitle(item));
     link.href = href;
-    if (item.lang === 'en') link.lang = 'en';
+    if (item.lang === 'en' && !item.title_zh) link.lang = 'en';
     heading.appendChild(link);
     const bottom = element('div', 'story-bottom');
     const read = element('a', 'read-link', item.legacy ? '历史条目' : '查看摘要');
@@ -218,7 +224,11 @@
     save.appendChild(svgIcon('bookmark'));
     bottom.append(read, save);
     content.append(meta, heading);
-    if (item.summary) content.appendChild(element('p', 'story-summary', item.summary));
+    if (displaySummary(item)) {
+      const summary = element('p', 'story-summary', displaySummary(item));
+      summary.lang = item.summary_zh || item.lang === 'zh' ? 'zh-CN' : 'en';
+      content.appendChild(summary);
+    }
     content.appendChild(bottom);
     if (/^\/assets\/news\/[a-z0-9-]+\.webp$/i.test(item.image || '')) {
       const visual = element('a', 'story-visual');
@@ -251,8 +261,11 @@
     const originalRows = $$('.story-item', list);
     const rows = new Map(originalRows.map((row) => [row.dataset.slug, row]));
     const recent = originalRows.map((row) => ({
-      slug: row.dataset.slug, title: $('h3 a', row).textContent,
-      summary: $('.story-summary', row)?.textContent || '',
+      slug: row.dataset.slug,
+      title: row.dataset.originalTitle || $('h3 a', row).textContent,
+      title_zh: row.dataset.originalTitle ? $('h3 a', row).textContent : '',
+      summary: row.dataset.originalSummary || $('.story-summary', row)?.textContent || '',
+      summary_zh: row.dataset.originalSummary ? $('.story-summary', row)?.textContent : '',
       source: $$('.story-meta > span', row).find((span) => !span.classList.contains('category-label') && !span.classList.contains('language'))?.textContent || '',
       source_id: row.dataset.source, category: row.dataset.category, lang: row.dataset.lang,
       published_at: $('time', row)?.dateTime || new Date(Number(row.dataset.date) * 1000).toISOString(), legacy: false,
@@ -322,9 +335,11 @@
         let row = rows.get(item.slug);
         if (!row) { row = createStoryRow(item); rows.set(item.slug, row); }
         row.hidden = false;
-        highlight($('h3 a', row), item.title, query);
+        const link = $('h3 a', row);
+        highlight(link, displayTitle(item), query);
+        link.lang = item.lang === 'en' && !item.title_zh ? 'en' : 'zh-CN';
         const summary = $('.story-summary', row);
-        if (summary) highlight(summary, item.summary, query);
+        if (summary) highlight(summary, displaySummary(item), query);
         fragment.appendChild(row);
       }
       list.replaceChildren(fragment);
@@ -405,7 +420,7 @@
       const fragment = document.createDocumentFragment();
       for (const item of items.slice(0, visible)) {
         const row = createStoryRow(item);
-        highlight($('h3 a', row), item.title, query);
+        highlight($('h3 a', row), displayTitle(item), query);
         fragment.appendChild(row);
       }
       $('#library-list').replaceChildren(fragment);
