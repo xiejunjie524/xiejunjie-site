@@ -304,11 +304,15 @@ def merge_articles(incoming, existing):
                     and old.get(source_field, old.get(original_field)) == item.get(original_field)):
                 item[translated_field] = old[translated_field]
                 item[source_field] = item.get(original_field, '')
+                if old.get(translated_field + '_revision'):
+                    item[translated_field + '_revision'] = old[translated_field + '_revision']
         if old.get('translation_revision'):
             item['translation_revision'] = old['translation_revision']
         if (old.get('title') == item.get('title') and old.get('summary') == item.get('summary')
                 and old.get('translation_attempted_at')):
             item['translation_attempted_at'] = old['translation_attempted_at']
+            if old.get('translation_attempted_revision'):
+                item['translation_attempted_revision'] = old['translation_attempted_revision']
         merged[url] = item
         titles.add(title_key)
     for item in existing:

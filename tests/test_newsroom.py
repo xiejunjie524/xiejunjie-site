@@ -166,17 +166,23 @@ class CatalogTests(unittest.TestCase):
         old = sample()
         old.update(title_zh='新的编程智能体', title_zh_for=old['title'],
                    summary_zh='来源提供的摘要。', summary_zh_for=old['summary'],
-                   translation_attempted_at=NOW.isoformat())
+                   translation_attempted_at=NOW.isoformat(), translation_attempted_revision=3,
+                   title_zh_revision=3, summary_zh_revision=1)
         same = feeds.merge_articles([sample()], [old])[0]
         self.assertEqual(same['title_zh'], old['title_zh'])
         self.assertEqual(same['summary_zh'], old['summary_zh'])
+        self.assertEqual(same['title_zh_revision'], 3)
+        self.assertEqual(same['summary_zh_revision'], 1)
+        self.assertEqual(same['translation_attempted_revision'], 3)
         changed_title = feeds.merge_articles([sample(title='A corrected coding agent')], [old])[0]
         self.assertNotIn('title_zh', changed_title)
+        self.assertNotIn('title_zh_revision', changed_title)
         self.assertEqual(changed_title['summary_zh'], old['summary_zh'])
         self.assertNotIn('translation_attempted_at', changed_title)
         changed_summary = feeds.merge_articles([dict(sample(), summary='A corrected excerpt.')], [old])[0]
         self.assertEqual(changed_summary['title_zh'], old['title_zh'])
         self.assertNotIn('summary_zh', changed_summary)
+        self.assertNotIn('summary_zh_revision', changed_summary)
         self.assertNotIn('translation_attempted_at', changed_summary)
 
     def test_one_source_cannot_dominate_selection(self):

@@ -63,14 +63,18 @@ Cloudflare Pages is connected to this repository and publishes production at
 tunnel or its API routing. Pages deployment status appears on the generated
 commit as a `Cloudflare Pages` check.
 
-Translation runs during each normal feed refresh using the free Google Translate
-web endpoint, without an API key. It is best-effort: successful results are cached
-in the catalog, source changes invalidate the relevant cached text, failed items
-are retried after 24 hours, and a per-run time budget prevents translation from
-holding up news publishing. This public endpoint has no availability guarantee;
-untranslated stories retain their original text. `--no-fetch` reuses saved
+Translation runs during each normal feed refresh using free Google Translate and
+MyMemory web endpoints, without API keys. Requests are serialized and cached in
+the catalog; source changes invalidate the relevant text, failed items are retried
+on the next six-hour refresh, and a per-run time budget prevents translation from
+holding up news publishing. Both public endpoints have availability and quota
+limits; untranslated stories retain their original text. `--no-fetch` reuses saved
 translations and makes no translation requests. Older archive items are not
 submitted for bulk translation.
+Translation-rule updates retain existing text until a replacement succeeds.
+Title and summary revisions are tracked separately so partial failures do not
+repeat successful work. A rate-limited Google endpoint is skipped for the rest
+of the run; the fallback observes the same request interval and time budget.
 
 Run the publishing tests with:
 
