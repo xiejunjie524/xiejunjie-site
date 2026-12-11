@@ -43,6 +43,16 @@ class TranslationTests(unittest.TestCase):
             translate.assert_called_once_with(item['summary'])
         self.assertEqual(item['summary_zh'], '音频转录更新。')
 
+    def test_revision_change_replaces_stale_translations_even_inside_retry_window(self):
+        item = story(title_zh='旧标题', title_zh_for='New voice model',
+                     summary_zh='旧摘要', summary_zh_for='An audio transcription update.',
+                     translation_attempted_at=NOW.isoformat(), translation_revision=1)
+        with patch.object(translations, 'translate_text', side_effect=['新的语音模型', '音频转录更新。']):
+            translations.translate_current_articles([item], NOW + timedelta(hours=1))
+        self.assertEqual(item['translation_revision'], translations.TRANSLATION_REVISION)
+        self.assertEqual(item['title_zh'], '新的语音模型')
+        self.assertEqual(item['summary_zh'], '音频转录更新。')
+
     def test_skips_chinese_items_and_does_not_invent_a_missing_excerpt(self):
         chinese = dict(story(), lang='zh')
         no_excerpt = dict(story(), summary='')
@@ -84,6 +94,14 @@ class TranslationTests(unittest.TestCase):
         response = io.BytesIO(json.dumps([[['双子座的新闻']]]).encode('utf-8'))
         with patch.object(translations, 'urlopen', return_value=response):
             self.assertEqual(translations.translate_text('News about Gemini'), '')
+
+    def test_financial_shorthand_keeps_the_named_person_and_stock_gains(self):
+        response = io.BytesIO(json.dumps([[['英伟达的股票完全回吐了黄仁勋推动的涨幅']]]).encode('utf-8'))
+        with patch.object(translations, 'urlopen', return_value=response) as request:
+            result = translations.translate_text('Nvidia’s stock gives back its Huang bump entirely')
+        self.assertIn('黄仁勋', result)
+        submitted = parse_qs(urlsplit(request.call_args.args[0].full_url).query)['q'][0]
+        self.assertIn('Jensen Huang-driven gains', submitted)
 
 
 if __name__ == '__main__':

@@ -17,7 +17,7 @@ TRANSLATION_URL = 'https://translate.googleapis.com/translate_a/single'
 RETRY_AFTER = timedelta(hours=24)
 REQUEST_INTERVAL = 0.12
 RUN_BUDGET_SECONDS = 60
-TRANSLATION_REVISION = 1
+TRANSLATION_REVISION = 2
 PROTECTED_NAMES = re.compile(r'\b(?:Gemini|Omniverse|SynthID|Nemotron|ChatGPT|OpenAI|Anthropic|Claude|DeepSeek|Copilot|Codex|RAG)\b', re.I)
 _request_lock = threading.Lock()
 _next_request_at = 0.0
@@ -31,6 +31,7 @@ def translate_text(text, timeout=8):
     prepared = re.sub(r'\bLLM\b', 'large language model', prepared)
     prepared = re.sub(r'\bAI agents?\b', 'AI 智能体', prepared, flags=re.I)
     prepared = re.sub(r'\bnormies\b', 'ordinary people', prepared, flags=re.I)
+    prepared = re.sub(r'\bHuang bump\b', 'Jensen Huang-driven gains', prepared, flags=re.I)
     protected = []
 
     def protect(match):
